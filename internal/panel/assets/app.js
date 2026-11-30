@@ -18,7 +18,10 @@
       translocated: "先把 Pulsewise 移到“应用程序”文件夹，它才能自己更新",
       readOnly: "Pulsewise 在只读的磁盘上，没法自己更新",
       downloadLine: "\n下载 ",
-      restarting: "正在重启…"
+      restarting: "正在重启…",
+      checkUpdates: "检查更新",
+      upToDate: "已是最新版本 ",
+      checkFailed: "检查更新失败"
     },
     en: {
       diskUsed: function (used, avail) { return "Used " + used + ", available " + avail; },
@@ -30,7 +33,10 @@
       translocated: "Move Pulsewise to the Applications folder so it can update itself",
       readOnly: "Pulsewise is on a read-only disk and cannot update itself",
       downloadLine: "\nDownload ",
-      restarting: "Restarting…"
+      restarting: "Restarting…",
+      checkUpdates: "Check for Updates",
+      upToDate: "Up to date: ",
+      checkFailed: "Update check failed"
     }
   };
 
@@ -259,6 +265,7 @@
   // changes, so a hover isn't lost each second
   var shown = "";
   function renderUpdate(u) {
+    renderCheck(u);
     var m = messages();
     var label = "", title = "", act = "", busy = false;
     switch (u.state) {
@@ -287,6 +294,36 @@
     el.classList.toggle("busy", busy);
     el.hidden = label === "";
   }
+
+  // the check button beside the pill: it spins while the feed is asked,
+  // and for a moment after a click, as a check often ends within one tick
+  var checkShown = "", lastUpdate = { state: "off" }, spinUntil = 0;
+  function renderCheck(u) {
+    lastUpdate = u;
+    var m = messages();
+    var view = {
+      hidden: u.state === "off",
+      spinning: u.state === "checking" || Date.now() < spinUntil,
+      title: u.state === "current" ? m.upToDate + u.current
+        : u.state === "error" ? m.checkFailed
+        : m.checkUpdates
+    };
+    var key = JSON.stringify(view);
+    if (key === checkShown) return;
+    checkShown = key;
+    var el = $("checkUpdate");
+    el.hidden = view.hidden;
+    el.title = view.title;
+    el.classList.toggle("spinning", view.spinning);
+  }
+
+  $("checkUpdate").addEventListener("click", function () {
+    spinUntil = Date.now() + 700;
+    renderCheck(lastUpdate);
+    post("/api/update/check");
+  });
+
+  $("openDetails").addEventListener("click", function () { post("/api/memory/open"); });
 
   $("update").addEventListener("click", function () {
     var el = $("update");
