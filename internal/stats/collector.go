@@ -6,6 +6,7 @@ type ticks struct{ user, sys, idle uint64 }
 func newSystemReader() func() Snapshot {
 	prev, _ := readTicks()
 	netTracker := newNetworkTracker(defaultMaxNetworkGap)
+	readGPU := newGPUReader()
 	return func() Snapshot {
 		cpu := CPU{Idle: 100}
 		if now, ok := readTicks(); ok {

@@ -353,6 +353,24 @@
 
   $("quit").addEventListener("click", function () { post("/api/quit"); });
 
+  // WebKit reports the panel hidden while its window is ordered out, so
+  // nothing polls or redraws when nobody can see it
+  var timer = null;
+  function start() {
+    if (timer !== null || document.visibilityState === "hidden") return;
+    timer = setInterval(tick, 1000);
+  }
+  function stop() {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") return stop();
+    if (timer === null) tick();
+    start();
+  });
+  // one draw even while hidden, so the window is fitted before it first shows
   tick();
-  setInterval(tick, 1000);
+  start();
 })();

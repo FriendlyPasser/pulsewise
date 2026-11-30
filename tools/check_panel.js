@@ -80,6 +80,9 @@ async function checkOverviewPanel() {
   let network = { down: 1500000, up: 42000, history: [{ down: 1500000, up: 42000 }] };
   let updateStatus = { state: "off" };
   let tick;
+  const timers = new Map();
+  const docListeners = new Map();
+  let stateFetches = 0;
   let fits = 0;
   let memoryOpens = 0;
   let diskOpens = 0;
@@ -88,10 +91,17 @@ async function checkOverviewPanel() {
   const context = {
     document: {
       documentElement: { lang: "zh-CN" },
+      visibilityState: "visible",
       getElementById(id) { assert(elements.has(id), "missing markup ID: " + id); return elements.get(id); },
       body: { getBoundingClientRect() { return { height: 600 }; } },
+      addEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
     },
     fetch(url) {
+      if (url === "/api/state") stateFetches++;
       if (url === "/api/fit") fits++;
       if (url === "/api/memory/open") memoryOpens++;
       if (url === "/api/disk/open") diskOpens++;
@@ -105,7 +115,13 @@ async function checkOverviewPanel() {
       };
       return Promise.resolve({ json() { return Promise.resolve(state); } });
     },
-    setInterval(callback) { tick = callback; },
+    setInterval(callback) {
+      tick = callback;
+      const id = timers.size + 1;
+      timers.set(id, callback);
+      return id;
+    },
+    clearInterval(id) { timers.delete(id); },
   };
 
   vm.runInNewContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), context);
@@ -377,6 +393,28 @@ async function checkOverviewPanel() {
   assert.equal(el("netPeak").textContent, "0 B/s");
   for (const pt of parsePts("netDownSpark")) assert.equal(pt.y, 30);
   for (const pt of parsePts("netUpSpark")) assert.equal(pt.y, 30);
+
+  const setVisibility = state => {
+    context.document.visibilityState = state;
+    for (const fn of docListeners.get("visibilitychange") || []) fn();
+  };
+  const runSeconds = n => { for (let i = 0; i < n; i++) for (const cb of Array.from(timers.values())) cb(); };
+
+  assert.equal(timers.size, 1, "a visible panel must poll");
+  setVisibility("hidden");
+  assert.equal(timers.size, 0, "a hidden panel must stop polling");
+  const hiddenFetches = stateFetches;
+  runSeconds(5);
+  await flush();
+  assert.equal(stateFetches, hiddenFetches, "a hidden panel must not fetch");
+
+  setVisibility("visible");
+  assert.equal(stateFetches, hiddenFetches + 1, "showing the panel must fetch at once");
+  assert.equal(timers.size, 1, "showing the panel must resume polling");
+  setVisibility("visible");
+  assert.equal(timers.size, 1, "a repeated visible event must not stack timers");
+  runSeconds(2);
+  assert.equal(stateFetches, hiddenFetches + 3);
 }
 
 async function checkMemoryDetail() {

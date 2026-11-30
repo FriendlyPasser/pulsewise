@@ -27,7 +27,9 @@ func TestTooltipShowsDiskCapacity(t *testing.T) {
 }
 
 func TestTrayPNG(t *testing.T) {
-	img, err := png.Decode(bytes.NewReader(trayPNG([]float64{23, 41, 62})))
+	snap := stats.Snapshot{CPU: stats.CPU{Usage: 23}, GPU: stats.GPU{Usage: 41}, Memory: stats.Memory{Total: 100, Used: 62}}
+	bars, _ := trayPresentation(snap, showCPU|showGPU|showMemory, panel.LocaleEn)
+	img, err := png.Decode(bytes.NewReader(trayPNG(bars)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +51,8 @@ func TestTrayPresentationFollowsSelection(t *testing.T) {
 		Disk:   stats.Disk{Total: 100, Used: 80, Available: 20},
 	}
 	for selected := trayMetrics(1); selected <= showCPU|showGPU|showMemory|showDisk; selected++ {
-		data, _ := trayPresentation(snap, selected, panel.LocaleEn)
-		img, err := png.Decode(bytes.NewReader(data))
+		bars, _ := trayPresentation(snap, selected, panel.LocaleEn)
+		img, err := png.Decode(bytes.NewReader(trayPNG(bars)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,5 +81,28 @@ func TestTrayPresentationFollowsSelection(t *testing.T) {
 	}
 	if _, tip := trayPresentation(snap, showGPU, panel.LocaleEn); tip != "GPU unavailable" {
 		t.Fatalf("en unavailable GPU tooltip = %q", tip)
+	}
+}
+
+func TestTrayBarsChangeOnlyWhenPixelsWould(t *testing.T) {
+	bars := func(cpu float64) trayBars {
+		b, _ := trayPresentation(stats.Snapshot{CPU: stats.CPU{Usage: cpu}}, showCPU, panel.LocaleEn)
+		return b
+	}
+	if bars(50) != bars(50) {
+		t.Fatal("the same sample must give the same bars")
+	}
+	// a half pixel at 2x is 0.5 / (12 * trayUnit) of the range, about 1.8%
+	if bars(49) != bars(49.5) {
+		t.Fatal("a change under half a pixel must not change the bars")
+	}
+	if bars(49) == bars(55) {
+		t.Fatal("a visible change must change the bars")
+	}
+	if bars(0) != bars(-1) || bars(0) == bars(20) {
+		t.Fatal("an idle or unavailable bar must keep its sliver")
+	}
+	if !bytes.Equal(trayPNG(bars(49)), trayPNG(bars(49.5))) {
+		t.Fatal("equal bars must draw the same pixels")
 	}
 }
