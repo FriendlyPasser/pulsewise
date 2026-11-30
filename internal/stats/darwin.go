@@ -67,39 +67,65 @@ static long long num_of(CFDictionaryRef d, const char *key) {
 	return out;
 }
 
-// gpu_info reads the first IOAccelerator: its utilization (from the
-// driver's PerformanceStatistics, no root needed), name and core count.
-static int gpu_info(int *util, int *cores, char *model, int modelLen) {
+// gpu_find returns the first IOAccelerator whose driver publishes
+// PerformanceStatistics (no root needed), that dictionary in *perf. It copies
+// one property, not the whole dictionary, as it runs every sample.
+static io_object_t gpu_find(CFDictionaryRef *perf) {
 	io_iterator_t it;
 	if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) != KERN_SUCCESS)
-		return -1;
-	int found = -1;
+		return 0;
 	io_object_t svc;
 	while ((svc = IOIteratorNext(it)) != 0) {
-		CFMutableDictionaryRef props = NULL;
-		if (IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props) {
-			CFTypeRef perf = CFDictionaryGetValue(props, CFSTR("PerformanceStatistics"));
-			if (perf && CFGetTypeID(perf) == CFDictionaryGetTypeID()) {
-				*util = (int)num_of((CFDictionaryRef)perf, "Device Utilization %");
-				*cores = (int)num_of(props, "gpu-core-count");
-				CFTypeRef m = CFDictionaryGetValue(props, CFSTR("model"));
-				if (m && CFGetTypeID(m) == CFStringGetTypeID())
-					CFStringGetCString((CFStringRef)m, model, modelLen, kCFStringEncodingUTF8);
-				else if (m && CFGetTypeID(m) == CFDataGetTypeID()) {
-					CFIndex n = CFDataGetLength((CFDataRef)m);
-					if (n >= modelLen) n = modelLen - 1;
-					CFDataGetBytes((CFDataRef)m, CFRangeMake(0, n), (UInt8 *)model);
-					model[n] = 0;
-				}
-				found = 0;
-			}
-			CFRelease(props);
+		CFTypeRef p = IORegistryEntryCreateCFProperty(svc, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+		if (p && CFGetTypeID(p) == CFDictionaryGetTypeID()) {
+			*perf = (CFDictionaryRef)p;
+			break;
 		}
+		if (p) CFRelease(p);
 		IOObjectRelease(svc);
-		if (found == 0) break;
 	}
 	IOObjectRelease(it);
-	return found;
+	return svc;
+}
+
+static int gpu_util(int *util) {
+	CFDictionaryRef perf;
+	io_object_t svc = gpu_find(&perf);
+	if (!svc) return -1;
+	*util = (int)num_of(perf, "Device Utilization %");
+	CFRelease(perf);
+	IOObjectRelease(svc);
+	return 0;
+}
+
+// gpu_static reads the GPU's name and core count, which never change.
+static int gpu_static(int *cores, char *model, int modelLen) {
+	CFDictionaryRef perf;
+	io_object_t svc = gpu_find(&perf);
+	if (!svc) return -1;
+	CFRelease(perf);
+	long long n = -1;
+	CFTypeRef c = IORegistryEntryCreateCFProperty(svc, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0);
+	if (c) {
+		if (CFGetTypeID(c) == CFNumberGetTypeID())
+			CFNumberGetValue((CFNumberRef)c, kCFNumberLongLongType, &n);
+		CFRelease(c);
+	}
+	*cores = (int)n;
+	CFTypeRef m = IORegistryEntryCreateCFProperty(svc, CFSTR("model"), kCFAllocatorDefault, 0);
+	if (m) {
+		if (CFGetTypeID(m) == CFStringGetTypeID())
+			CFStringGetCString((CFStringRef)m, model, modelLen, kCFStringEncodingUTF8);
+		else if (CFGetTypeID(m) == CFDataGetTypeID()) {
+			CFIndex len = CFDataGetLength((CFDataRef)m);
+			if (len >= modelLen) len = modelLen - 1;
+			CFDataGetBytes((CFDataRef)m, CFRangeMake(0, len), (UInt8 *)model);
+			model[len] = 0;
+		}
+		CFRelease(m);
+	}
+	IOObjectRelease(svc);
+	return 0;
 }
 */
 import "C"
@@ -131,14 +157,27 @@ func readMemory() Memory {
 	return m
 }
 
-func readGPU() GPU {
-	var util, cores C.int
-	buf := make([]byte, 128)
-	g := GPU{Usage: -1}
-	if C.gpu_info(&util, &cores, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
+// newGPUReader reads the GPU's name and core count once, then only its
+// utilization. Like the tick counters, its cache belongs to one reader.
+func newGPUReader() func() GPU {
+	var static GPU
+	known := false
+	return func() GPU {
+		if !known {
+			var cores C.int
+			buf := make([]byte, 128)
+			if C.gpu_static(&cores, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
+				static.Cores = int(cores)
+				static.Model = strings.TrimRight(string(buf), "\x00")
+				known = true
+			}
+		}
+		var util C.int
+		if C.gpu_util(&util) != 0 {
+			return GPU{Usage: -1}
+		}
+		g := static
 		g.Usage = float64(util)
-		g.Cores = int(cores)
-		g.Model = strings.TrimRight(string(buf), "\x00")
+		return g
 	}
-	return g
 }
