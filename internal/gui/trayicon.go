@@ -28,40 +28,53 @@ const (
 	trackAlpha = 0.28 // the track, as #48484E on #1B1B1E reads
 )
 
-func trayPresentation(s stats.Snapshot, selected trayMetrics, loc panel.Locale) ([]byte, string) {
+// trayBars is what the icon draws: each bar's filled height in half pixels
+// at 2x, so samples that would not move a pixel compare equal.
+type trayBars struct {
+	n     int
+	level [4]uint8
+}
+
+func trayPresentation(s stats.Snapshot, selected trayMetrics, loc panel.Locale) (trayBars, string) {
 	msg := messagesForLocale(loc)
-	var levels []float64
+	var bars trayBars
 	var labels []string
 	for _, option := range trayOptions {
 		if selected&option.metric == 0 {
 			continue
 		}
 		usage, available := option.read(s)
-		levels = append(levels, max(usage, 0))
+		bars.level[bars.n] = barLevel(usage)
+		bars.n++
 		value := msg.trayUnavailable
 		if available {
 			value = fmt.Sprintf("%.0f%%", usage)
 		}
 		labels = append(labels, option.label(loc)+" "+value)
 	}
-	return trayPNG(levels), strings.Join(labels, msg.traySeparator)
+	return bars, strings.Join(labels, msg.traySeparator)
+}
+
+func barLevel(usage float64) uint8 {
+	units := 12 * clamp(usage, 0, 100) / 100
+	// a sliver so an idle bar still shows it is a bar
+	units = math.Max(units, 1.2)
+	return uint8(math.Round(units * trayUnit * 2))
 }
 
 // trayPNG centers one to four bars. Up to three retain the original 3-unit
 // width and 1.5-unit gaps; four use narrower bars to fit the same canvas.
-func trayPNG(levels []float64) []byte {
+func trayPNG(bars trayBars) []byte {
 	img := image.NewNRGBA(image.Rect(0, 0, trayCanvas, trayCanvas))
 	width, gap := 3.0, 1.5
-	if len(levels) == 4 {
+	if bars.n == 4 {
 		width, gap = 2.25, 1
 	}
-	span := float64(len(levels))*width + float64(len(levels)-1)*gap
+	span := float64(bars.n)*width + float64(bars.n-1)*gap
 	start := (14 - span) / 2
-	for i, v := range levels {
+	for i, half := range bars.level[:bars.n] {
 		x := start + (width+gap)*float64(i)
-		level := 12 * clamp(v, 0, 100) / 100
-		// a sliver so an idle bar still shows it is a bar
-		level = math.Max(level, 1.2)
+		level := float64(half) / 2 / trayUnit
 		bar(img, x, 1, width, 12, trackAlpha)
 		bar(img, x, 13-level, width, level, 1)
 	}

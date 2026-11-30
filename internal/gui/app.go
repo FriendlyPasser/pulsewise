@@ -180,10 +180,18 @@ func Run() error {
 
 	tray := h.app.SystemTray.New()
 	// After startup, selection and rendering are owned by the native UI thread.
+	var shownBars trayBars
+	var shownTip string
 	refreshTray := func(s stats.Snapshot) {
-		icon, tip := trayPresentation(s, selected, loc)
-		tray.SetTemplateIcon(icon)
-		tray.SetTooltip(tip)
+		bars, tip := trayPresentation(s, selected, loc)
+		if bars != shownBars {
+			shownBars = bars
+			tray.SetTemplateIcon(trayPNG(bars))
+		}
+		if tip != shownTip {
+			shownTip = tip
+			tray.SetTooltip(tip)
+		}
 	}
 	samples := sampler.Subscribe(ctx)
 	snap := <-samples
