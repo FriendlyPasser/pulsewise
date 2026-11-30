@@ -16,7 +16,8 @@ type feedTransport func(*http.Request) (*http.Response, error)
 
 func (f feedTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestAutomaticChecksEveryMinute(t *testing.T) {
+// countFeed stands in for the feed and counts the requests made to it.
+func countFeed(t *testing.T) *atomic.Int32 {
 	var checks atomic.Int32
 	previousClient := client
 	client = &http.Client{Transport: feedTransport(func(*http.Request) (*http.Response, error) {
@@ -27,13 +28,16 @@ func TestAutomaticChecksEveryMinute(t *testing.T) {
 		}, nil
 	})}
 	t.Cleanup(func() { client = previousClient })
+	return &checks
+}
 
+func TestAutomaticChecksEveryInterval(t *testing.T) {
+	checks := countFeed(t)
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		u := &Updater{ctx: ctx, state: Idle, current: "0.1.0"}
 		go u.Run()
-		synctest.Wait()
 
 		assertChecks := func(want int32) {
 			t.Helper()
@@ -47,21 +51,35 @@ func TestAutomaticChecksEveryMinute(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		assertChecks(1)
 
-		// A manual check must not suppress the next automatic minute tick.
-		time.Sleep(30 * time.Second)
+		// A manual check must not suppress the next automatic one.
+		time.Sleep(time.Hour)
 		u.Check()
 		assertChecks(2)
-		time.Sleep(30*time.Second - time.Nanosecond)
+		time.Sleep(Every - time.Hour - time.Minute)
 		assertChecks(2)
-		time.Sleep(time.Nanosecond)
+		time.Sleep(2 * time.Minute)
 		assertChecks(3)
-		time.Sleep(time.Minute)
-		assertChecks(4)
 
 		cancel()
 		synctest.Wait()
-		time.Sleep(time.Minute)
-		assertChecks(4)
+		time.Sleep(2 * Every)
+		assertChecks(3)
+	})
+}
+
+func TestUpdateEveryOverride(t *testing.T) {
+	t.Setenv("PULSEWISE_UPDATE_EVERY", "10m")
+	checks := countFeed(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		u := &Updater{ctx: ctx, state: Idle, current: "0.1.0"}
+		go u.Run()
+		time.Sleep(5*time.Second + 10*time.Minute)
+		synctest.Wait()
+		if got := checks.Load(); got != 2 {
+			t.Fatalf("feed checks = %d, want 2", got)
+		}
 	})
 }
 

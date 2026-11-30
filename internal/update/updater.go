@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -11,7 +12,8 @@ import (
 )
 
 // Every is the interval between automatic update checks.
-const Every = time.Minute
+// PULSEWISE_UPDATE_EVERY overrides it at run time, for trying the schedule.
+const Every = 6 * time.Hour
 
 // State is where an update stands, as the panel shows it.
 type State string
@@ -41,7 +43,7 @@ type Status struct {
 }
 
 // Updater keeps the app at bundle current: it asks the feed at start-up
-// and every Every, downloads a newer release straight away, and leaves it
+// and then every few hours (Run), downloads a newer release straight away, and leaves it
 // staged for Restart, or for Quit to put in.
 type Updater struct {
 	ctx         context.Context
@@ -94,10 +96,16 @@ func New(ctx context.Context, opts ...Option) *Updater {
 }
 
 // Run checks after five seconds and then every Every, until the application's
-// context is canceled. Missed ticks are dropped instead of replayed after sleep.
+// context is canceled. A Mac's sleep can stall monotonic timers, so the next
+// check is due by the wall clock, polled each minute: checks missed during
+// sleep collapse into one within a minute of waking.
 func (u *Updater) Run() {
 	if u.Status().State == Off {
 		return
+	}
+	every := Every
+	if d, err := time.ParseDuration(os.Getenv("PULSEWISE_UPDATE_EVERY")); err == nil && d > 0 {
+		every = d
 	}
 	delay := time.NewTimer(5 * time.Second)
 	defer delay.Stop()
@@ -106,14 +114,18 @@ func (u *Updater) Run() {
 		return
 	case <-delay.C:
 	}
-	tick := time.NewTicker(Every)
-	defer tick.Stop()
+	poll := time.NewTicker(time.Minute)
+	defer poll.Stop()
+	due := time.Now().Round(0)
 	for {
-		u.Check()
+		if now := time.Now().Round(0); !now.Before(due) {
+			u.Check()
+			due = now.Add(every)
+		}
 		select {
 		case <-u.ctx.Done():
 			return
-		case <-tick.C:
+		case <-poll.C:
 		}
 	}
 }
