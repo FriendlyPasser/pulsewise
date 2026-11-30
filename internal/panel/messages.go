@@ -3,6 +3,8 @@ package panel
 type panelMessages struct {
 	Lang                   string
 	Update                 string
+	CheckUpdates           string
+	OpenDetails            string
 	CPUUser                string
 	CPUSys                 string
 	GPUModel               string
@@ -45,6 +47,8 @@ type panelMessages struct {
 var messagesZhCN = panelMessages{
 	Lang:                   "zh-CN",
 	Update:                 "更新",
+	CheckUpdates:           "检查更新",
+	OpenDetails:            "打开详情",
 	CPUUser:                "用户",
 	CPUSys:                 "系统",
 	GPUModel:               "型号",
@@ -87,6 +91,8 @@ var messagesZhCN = panelMessages{
 var messagesEn = panelMessages{
 	Lang:                   "en",
 	Update:                 "Update",
+	CheckUpdates:           "Check for Updates",
+	OpenDetails:            "Open Details",
 	CPUUser:                "User",
 	CPUSys:                 "Sys",
 	GPUModel:               "Model",

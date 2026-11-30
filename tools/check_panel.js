@@ -83,6 +83,7 @@ async function checkOverviewPanel() {
   let fits = 0;
   let memoryOpens = 0;
   let diskOpens = 0;
+  let updateChecks = 0;
 
   const context = {
     document: {
@@ -94,6 +95,7 @@ async function checkOverviewPanel() {
       if (url === "/api/fit") fits++;
       if (url === "/api/memory/open") memoryOpens++;
       if (url === "/api/disk/open") diskOpens++;
+      if (url === "/api/update/check") updateChecks++;
       const state = url === "/api/update" ? updateStatus : {
         cpu: { usage: 20, user: 15, system: 5, idle: 80 },
         gpu: { usage: -1 },
@@ -169,6 +171,29 @@ async function checkOverviewPanel() {
   assert.equal(el("diskValue").textContent, "75%");
   assert.equal(el("diskUsed").textContent, "1.50 TB");
   assert.equal(el("diskAvailable").textContent, "500.0 GB");
+
+  assert.equal(el("checkUpdate").hidden, true, "a dev build must hide the check button");
+
+  updateStatus = { state: "current", current: "0.1.0" };
+  tick();
+  await flush();
+  assert.equal(el("checkUpdate").hidden, false);
+  assert.equal(el("checkUpdate").title, "已是最新版本 0.1.0");
+  assert.equal(el("checkUpdate").classList.contains("spinning"), false);
+
+  el("checkUpdate").click();
+  await flush();
+  assert.equal(updateChecks, 1, "clicking the check button must ask for a check");
+  assert.equal(el("checkUpdate").classList.contains("spinning"), true, "the check button must spin after a click");
+
+  updateStatus = { state: "error" };
+  tick();
+  await flush();
+  assert.equal(el("checkUpdate").title, "检查更新失败");
+
+  el("openDetails").click();
+  await flush();
+  assert.equal(memoryOpens, 3, "clicking the gear must open the detail window");
 
   // Update states in Simplified Chinese.
   updateStatus = { state: "downloading", done: 50, total: 100 };

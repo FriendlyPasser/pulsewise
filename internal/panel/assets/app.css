@@ -79,13 +79,12 @@ body {
 }
 
 .brand { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
-.brand .name { font-size: 15px; font-weight: 600; }
+.brand .name { margin-right: auto; font-size: 15px; font-weight: 600; }
 .logo-ground { fill: var(--logo-ground); stroke: var(--logo-edge); stroke-width: 16; }
 
-/* a newer version, as magpie's header has it: a quiet pill at the top
-   right, filled on hover; while it downloads it only says how far */
+/* a newer version, as magpie's header has it: a quiet pill left of the
+   header's icons, filled on hover; while it downloads it only says how far */
 .update {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -113,6 +112,29 @@ body {
 @keyframes update-in {
   from { opacity: 0; transform: translateY(-2px); }
   to { opacity: 1; transform: none; }
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+  transition: background 0.15s, color 0.15s, transform 0.12s, opacity 0.15s;
+}
+.icon-btn[hidden] { display: none; }
+.icon-btn:hover { color: var(--text); background: var(--hover); }
+.icon-btn:active { transform: scale(0.96); }
+.icon-btn.spinning svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.spinning svg { animation: none; }
+  .icon-btn.spinning { opacity: 0.5; }
 }
 
 .card {
