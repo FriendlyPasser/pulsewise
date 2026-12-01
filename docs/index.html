@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulsewise: CPU, GPU, memory and disk in your Mac’s menu bar</title>
+<meta name="description" content="Free, open-source macOS menu bar monitor. See CPU, GPU, memory, disk and network at a glance, then find the app eating your memory or the files filling your disk.">
+<link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pulsewise: your Mac’s vitals in the menu bar">
+<meta property="og:description" content="CPU, GPU, memory, disk and network at a glance. Find the app eating your memory and the files filling your disk. Free and open source.">
+<meta property="og:image" content="https://friendlypasser.github.io/pulsewise/assets/social-preview.png">
+<meta property="og:url" content="https://friendlypasser.github.io/pulsewise/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root {
+    --bg: #F6F6F9; --card: #FFFFFF; --edge: #E4E4EA; --text: #1C1C21; --muted: #64646E;
+    --accent: #3A7BF0; --accent-text: #FFFFFF;
+    --cpu: #2F7BF5; --gpu: #D98A0B; --mem: #12A390; --disk: #7C5CF0;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181C; --card: #212227; --edge: #33343A; --text: #EDEDF1; --muted: #A0A0AA;
+      --accent: #5B9DFF; --accent-text: #0E0E10;
+      --cpu: #5B9DFF; --gpu: #F5A524; --mem: #3CC8B4; --disk: #B49AFF;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; color: var(--text); text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  .nav-links { display: flex; gap: 18px; align-items: center; font-size: 15px; }
+  .nav-links a { color: var(--muted); text-decoration: none; }
+  .nav-links a:hover { color: var(--text); }
+  .lang { white-space: nowrap; background: none; border: 1px solid var(--edge); color: var(--muted); border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+  header.hero { text-align: center; padding: 48px 0 28px; }
+  .hero img.icon { width: 104px; height: 104px; }
+  h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; letter-spacing: -0.02em; margin: 18px 0 14px; }
+  .tagline { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 12px; font-weight: 600; text-decoration: none; font-size: 16px; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); }
+  .btn.secondary { border: 1px solid var(--edge); color: var(--text); background: var(--card); }
+  .meta { color: var(--muted); font-size: 14px; margin-top: 14px; }
+  .demo { margin: 28px auto 0; max-width: 960px; }
+  .demo img { width: 100%; height: auto; border-radius: 16px; box-shadow: 0 24px 60px rgba(20, 25, 45, .18); display: block; }
+  section { padding: 64px 0 8px; }
+  h2 { font-size: 28px; letter-spacing: -0.01em; margin: 0 0 24px; text-align: center; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .feature { background: var(--card); border: 1px solid var(--edge); border-radius: 14px; padding: 20px; }
+  .feature h3 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .feature p { margin: 0; color: var(--muted); font-size: 15px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .shots { display: flex; gap: 28px; justify-content: center; flex-wrap: wrap; }
+  .shots figure { margin: 0; text-align: center; }
+  .shots img { width: 300px; max-width: 100%; height: auto; border-radius: 14px; box-shadow: 0 14px 40px rgba(20, 25, 45, .16); }
+  .shots figcaption { color: var(--muted); font-size: 14px; margin-top: 10px; }
+  ol.steps { max-width: 640px; margin: 0 auto; padding-left: 22px; }
+  ol.steps li { margin-bottom: 10px; }
+  code { font: 14px ui-monospace, "SF Mono", Menlo, monospace; background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 1px 6px; }
+  footer { color: var(--muted); font-size: 14px; text-align: center; padding: 56px 0 40px; }
+  @media (max-width: 560px) { .nav-links a[href^="#"] { display: none; } }
+  html:not([lang="zh-CN"]) [data-zh], html[lang="zh-CN"] [data-en] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="./"><img src="assets/icon.svg" alt="">Pulsewise</a>
+    <div class="nav-links">
+      <a href="#features"><span data-en>Features</span><span data-zh>功能</span></a>
+      <a href="#install"><span data-en>Install</span><span data-zh>安装</span></a>
+      <a href="https://github.com/FriendlyPasser/pulsewise">GitHub</a>
+      <button type="button" class="lang" id="lang" aria-label="Switch language">中文</button>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <img class="icon" src="assets/icon.svg" alt="Pulsewise icon">
+    <h1><span data-en>Your Mac’s vitals,<br>right in the menu bar.</span><span data-zh>Mac 的状态，<br>就在菜单栏。</span></h1>
+    <p class="tagline">
+      <span data-en>See CPU, GPU, memory, disk and network at a glance, then find the app eating your memory or the files filling your disk. Free and open source.</span>
+      <span data-zh>随时查看 CPU、GPU、内存、硬盘和网络，并找出占用内存的应用和占满硬盘的大文件。免费开源。</span>
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/FriendlyPasser/pulsewise/releases/latest"><span data-en>Download for macOS</span><span data-zh>下载 macOS 版</span></a>
+      <a class="btn secondary" href="https://github.com/FriendlyPasser/pulsewise"><span data-en>★ Star on GitHub</span><span data-zh>★ 在 GitHub 上 Star</span></a>
+    </div>
+    <p class="meta"><span data-en>macOS 13 or later · Apple silicon and Intel · signed and notarized · MIT license</span><span data-zh>macOS 13 及以上 · Apple 芯片与 Intel · 已签名公证 · MIT 许可证</span></p>
+  </header>
+
+  <div class="demo">
+    <img data-en src="screenshots/demo-en.gif" width="960" height="640" alt="Opening the Pulsewise panel, expanding Google Chrome in the memory details, then scanning /System/Applications for the largest files">
+    <img data-zh src="screenshots/demo-zh.gif" width="960" height="640" alt="打开 Pulsewise 面板，在内存详情中展开 Google Chrome，再扫描 /System/Applications 中最大的文件" loading="lazy">
+  </div>
+
+  <section id="features">
+    <h2><span data-en>What you get</span><span data-zh>功能</span></h2>
+    <div class="features">
+      <div class="feature">
+        <h3><span class="dot" style="background:var(--cpu)"></span><span data-en>Live menu bar bars</span><span data-zh>菜单栏实时柱状图</span></h3>
+        <p><span data-en>CPU, GPU, memory and disk, refreshed every second. Show the ones you care about.</span><span data-zh>CPU、GPU、内存、硬盘每秒刷新，显示哪几项由你选择。</span></p>
+      </div>
+      <div class="feature">
+        <h3><span class="dot" style="background:var(--gpu)"></span><span data-en>One-click panel</span><span data-zh>一键打开面板</span></h3>
+        <p><span data-en>CPU and GPU trends, a memory breakdown, startup disk space and network throughput.</span><span data-zh>CPU 与 GPU 走势、内存分类、系统盘空间和网络速率。</span></p>
+      </div>
+      <div class="feature">
+        <h3><span class="dot" style="background:var(--mem)"></span><span data-en>Memory by app</span><span data-zh>按应用统计内存</span></h3>
+        <p><span data-en>Helper processes are counted toward the app they belong to, the way Activity Monitor measures them.</span><span data-zh>辅助进程计入所属应用，口径与“活动监视器”一致。</span></p>
+      </div>
+      <div class="feature">
+        <h3><span class="dot" style="background:var(--disk)"></span><span data-en>Largest files</span><span data-zh>找出大文件</span></h3>
+        <p><span data-en>Scan any folder for the 100 files taking the most space and reveal them in Finder.</span><span data-zh>扫描任意目录中占用空间最大的 100 个文件，并可在 Finder 中显示。</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span data-en>Light or dark, it follows your Mac</span><span data-zh>浅色或深色，跟随系统</span></h2>
+    <div class="shots">
+      <figure>
+        <img data-en src="screenshots/panel-light-en.png" width="340" alt="Pulsewise panel in light mode" loading="lazy">
+        <img data-zh src="screenshots/panel-light-zh.png" width="340" alt="浅色模式下的 Pulsewise 面板" loading="lazy">
+        <figcaption><span data-en>Light</span><span data-zh>浅色</span></figcaption>
+      </figure>
+      <figure>
+        <img data-en src="screenshots/panel-dark-en.png" width="340" alt="Pulsewise panel in dark mode" loading="lazy">
+        <img data-zh src="screenshots/panel-dark-zh.png" width="340" alt="深色模式下的 Pulsewise 面板" loading="lazy">
+        <figcaption><span data-en>Dark</span><span data-zh>深色</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2><span data-en>Install in a minute</span><span data-zh>一分钟安装</span></h2>
+    <ol class="steps">
+      <li><span data-en>Download the latest DMG from <a href="https://github.com/FriendlyPasser/pulsewise/releases/latest">GitHub Releases</a>.</span><span data-zh>从 <a href="https://github.com/FriendlyPasser/pulsewise/releases/latest">GitHub Releases</a> 下载最新的 DMG。</span></li>
+      <li><span data-en>Drag <code>Pulsewise.app</code> into Applications and open it.</span><span data-zh>将 <code>Pulsewise.app</code> 拖入“应用程序”并打开。</span></li>
+      <li><span data-en>Look for three bars in the menu bar. Click them for the panel; right-click for settings such as <b>Open at Login</b>.</span><span data-zh>菜单栏出现三根柱子即表示已运行。点击打开面板，右键可设置<b>登录时打开</b>等选项。</span></li>
+    </ol>
+  </section>
+
+  <footer>
+    <span data-en>Pulsewise is free and open source under the MIT license. If it helps you, a <a href="https://github.com/FriendlyPasser/pulsewise">star on GitHub</a> helps other Mac users find it.</span>
+    <span data-zh>Pulsewise 以 MIT 许可证免费开源。如果它对你有帮助，在 <a href="https://github.com/FriendlyPasser/pulsewise">GitHub 上点个 Star</a> 能让更多 Mac 用户找到它。</span>
+  </footer>
+</div>
+<script>
+  (function () {
+    var root = document.documentElement, btn = document.getElementById("lang");
+    function apply(lang) {
+      root.lang = lang;
+      btn.textContent = lang === "zh-CN" ? "English" : "中文";
+      document.title = lang === "zh-CN" ? "Pulsewise：在 Mac 菜单栏查看 CPU、GPU、内存和硬盘" : "Pulsewise: CPU, GPU, memory and disk in your Mac’s menu bar";
+    }
+    var saved = null;
+    try { saved = localStorage.getItem("pulsewise-lang"); } catch (e) {}
+    apply(saved || ((navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en"));
+    btn.addEventListener("click", function () {
+      var next = root.lang === "zh-CN" ? "en" : "zh-CN";
+      apply(next);
+      try { localStorage.setItem("pulsewise-lang", next); } catch (e) {}
+    });
+  })();
+</script>
+</body>
+</html>
