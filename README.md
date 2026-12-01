@@ -1,49 +1,63 @@
 <p align="center">
-  <img src="build/icon/pulsewise.png" width="128" height="128" alt="Pulsewise">
+  <img src="build/icon/pulsewise.svg" width="128" height="128" alt="Pulsewise">
 </p>
 
 <h1 align="center">Pulsewise</h1>
 
-<p align="center">在 Mac 菜单栏查看 CPU、GPU、内存和硬盘使用情况。</p>
+<p align="center">See CPU, GPU, memory, disk and network at a glance in your Mac’s menu bar, then find the app eating your memory or the files filling your disk.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="macOS">
-  <img src="https://img.shields.io/badge/Go-1.27-00ADD8" alt="Go 1.27">
+  <a href="https://github.com/FriendlyPasser/pulsewise/releases/latest"><img src="https://img.shields.io/github/v/release/FriendlyPasser/pulsewise?label=download" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey" alt="macOS 13+">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+  <a href="https://github.com/FriendlyPasser/pulsewise/stargazers"><img src="https://img.shields.io/github/stars/FriendlyPasser/pulsewise?style=flat" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><b>简体中文</b> · <a href="README.en.md">English</a></p>
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <img src="docs/screenshots/panel-system-disk-light.png" width="340" alt="Pulsewise 面板显示 CPU、GPU、内存和系统磁盘用量">
+  <img src="docs/screenshots/demo-en.gif" width="760" alt="Opening the Pulsewise panel, expanding Google Chrome in the memory details, then scanning /System/Applications for the largest files">
 </p>
 
-## 下载安装
+- **Live menu bar bars** for CPU, GPU, memory and disk, updated every second. Pick the ones you want.
+- **One-click panel** with CPU and GPU trends, a memory breakdown, startup disk space and network throughput.
+- **Memory by app**: helper processes are counted toward the app they belong to, the way Activity Monitor measures them.
+- **Largest files**: scan any folder for the 100 files taking the most space, then reveal them in Finder.
+- **No root helper or special permissions** to read any metric. Signed, notarized and updated automatically.
 
-打开最新的 DMG，将 `Pulsewise.app` 拖入“应用程序”并启动。菜单栏出现三根柱子就表示 Pulsewise 已在运行，Dock 中没有单独的图标。[前往 GitHub Releases 下载](https://github.com/FriendlyPasser/pulsewise/releases/latest)
+## Download and install
 
-发布版已签名并通过 Apple 公证，支持 macOS 13 及以上版本，适用于 Apple 芯片和 Intel Mac。界面跟随系统语言，支持简体中文和英文。
+Open the latest DMG, drag `Pulsewise.app` into Applications, then launch it. Look for three bars in the menu bar. Pulsewise has no Dock icon. [Download from GitHub Releases](https://github.com/FriendlyPasser/pulsewise/releases/latest)
 
-## 查看菜单栏和面板
+The signed and notarized app runs on macOS 13 or later and supports both Apple silicon and Intel Macs. The interface follows your system language and supports Simplified Chinese and English.
 
-三根柱子默认显示 CPU、GPU 和内存使用率，每秒刷新。将指针移到图标上可查看百分比。要加入硬盘使用率或隐藏某项指标，右键点击图标，打开 **菜单栏显示** 并勾选需要的项目。下次启动时会保留你的选择。
+## Read the menu bar and panel
 
-点击图标可查看全部指标，包括菜单栏中隐藏的项目。面板显示 CPU 和 GPU 最近 17 次采样的走势、内存分类占用、系统盘的已用和可用容量，以及网络上下行实时速率走势。按 Esc 可收起面板。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/panel-dark-en.png">
+    <img src="docs/screenshots/panel-light-en.png" width="340" alt="Pulsewise panel showing CPU, GPU, memory, startup disk and network usage">
+  </picture>
+</p>
 
-## 查找占用内存的应用和占用硬盘的大文件
+The three bars show CPU, GPU and memory usage, refreshed once a second. Hover over the icon for percentages. To add disk usage or hide a metric, right-click the icon and open **Menu Bar Display**. Pulsewise remembers your selection.
 
-点击面板中的 **内存** 或 **硬盘** 打开详情窗口。通过窗口顶部的标签可以在两者之间切换。
+Click the icon to open the full panel, including metrics hidden from the menu bar. The panel shows the last 17 samples of CPU and GPU usage, a breakdown of memory use, used and available space on the startup disk, and live network download and upload throughput. Press Esc to close it.
 
-- **内存** 页用曲线显示 App、联动和压缩内存的变化，并单列交换空间用量。下方按物理内存占用排列当前用户的应用，辅助进程计入所属应用。展开应用可查看各进程的用量，没有归属应用的进程单独列出。
-- **硬盘** 页可选择目录，按文件实际占用的磁盘空间列出最大的 100 个文件。扫描可以中途取消，结果可在 Finder 中显示。遇到当前用户无权读取的目录，扫描摘要会列出跳过的情况。
+## Find what uses memory or disk space
 
-## 登录启动与更新
+Click **Memory** or **Disk** in the panel to open the detail window. Use the tabs at the top to switch between them.
 
-右键点击菜单栏图标，勾选 **登录时打开** 即可随登录启动。发布版会自动检查并下载更新，准备就绪后点击面板中的 **更新** 即可重启。也可以从右键菜单选择 **检查更新**。如果替换已安装的应用需要管理员权限，macOS 会提示授权。
+- **Memory** plots app, wired and compressed memory over time and shows swap usage separately. The list ranks your apps by physical memory footprint, including their helper processes. Expand an app to see its processes. Processes with no associated app appear in a separate group.
+- **Disk** lets you choose a folder and scan for the 100 largest files by space occupied on disk. You can cancel a scan or reveal a result in Finder. The scan summary reports directories your account could not read.
 
-## 从源码构建
+## Login and updates
 
-需要 macOS、Go 1.27.3+ 以及 Xcode 命令行工具（采样代码使用 cgo）。
+Right-click the menu bar icon and select **Open at Login** to start Pulsewise when you sign in. Release builds check for updates and download them automatically. When an update is ready, click **Update** in the panel to restart. For a manual check, choose **Check for Updates** from the right-click menu. macOS may ask for administrator approval to replace the installed app.
+
+## Build from source
+
+Requires macOS, Go 1.27.3+ and the Xcode command line tools (the sampler uses cgo).
 
 ```sh
 git clone https://github.com/FriendlyPasser/pulsewise.git
@@ -52,24 +66,24 @@ go build -o bin/pulsewise .
 ./bin/pulsewise
 ```
 
-调试面板页面时，可以让它在浏览器里运行，不启动菜单栏：
+To work on the panel page, serve it to a browser instead of the menu bar:
 
 ```sh
 ./bin/pulsewise -web 127.0.0.1:8765
 ```
 
-在浏览器中打开 `http://127.0.0.1:8765/` 即可查看面板。
+Open `http://127.0.0.1:8765/` to view the panel.
 
-## 开发
+## Development
 
-[架构说明](docs/architecture.md)介绍模块职责、依赖方向和并发约定。
+The [architecture notes](docs/architecture.md), in Chinese, describe module ownership, dependency rules, and concurrency contracts.
 
-运行完整检查需要 Node.js 和 Python 3：
+Run the checks with Node.js and Python 3 installed:
 
 ```sh
 sh tools/check.sh
 ```
 
-## 许可证
+## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). If Pulsewise is useful to you, a star helps other Mac users find it.
