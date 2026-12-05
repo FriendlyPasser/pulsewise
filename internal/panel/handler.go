@@ -24,10 +24,11 @@ type Host interface {
 }
 
 // DiskUI is optionally implemented by native hosts that support directory
-// selection dialogs and revealing files in Finder.
+// selection dialogs, revealing files in Finder, and moving files to the Trash.
 type DiskUI interface {
 	ChooseDiskDirectory(initial string) (path string, cancelled bool, err error)
 	RevealInFinder(path string) error
+	MoveToTrash(path string) error
 }
 
 type SnapshotSource interface {
@@ -47,6 +48,7 @@ type SnapshotSource interface {
 //	POST /api/disk/cancel  cancels the running large-file scan
 //	POST /api/disk/choose  opens a native directory picker (native host only)
 //	POST /api/disk/reveal  reveals a scanned file in Finder (native host only)
+//	POST /api/disk/trash   moves a listed, unprotected file to the Trash (native host only)
 //	POST /api/fit          {height}: the panel is sized to the page
 //	POST /api/quit         quits the app
 //
