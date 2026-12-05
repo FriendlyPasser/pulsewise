@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/FriendlyPasser/pulsewise/internal/stats"
@@ -19,11 +20,13 @@ type DiskScanner interface {
 	Status() stats.DiskScanStatus
 	Start(root string) (stats.DiskScanStatus, error)
 	Cancel() stats.DiskScanStatus
+	Remove(path string) (stats.DiskScanStatus, bool)
 }
 
 type diskCapabilities struct {
 	ChooseDir bool `json:"chooseDir"`
 	Reveal    bool `json:"reveal"`
+	Trash     bool `json:"trash"`
 }
 
 type diskDetailResponse struct {
@@ -56,7 +59,7 @@ func registerDisk(mux *http.ServeMux, s SnapshotSource, d DiskScanner, ui DiskUI
 			Disk:         s.Latest().Disk,
 			DefaultRoot:  defaultRoot,
 			Presets:      presets,
-			Capabilities: diskCapabilities{ChooseDir: ui != nil, Reveal: ui != nil},
+			Capabilities: diskCapabilities{ChooseDir: ui != nil, Reveal: ui != nil, Trash: ui != nil},
 			Scan:         scan,
 		})
 	})
@@ -147,6 +150,44 @@ func registerDisk(mux *http.ServeMux, s SnapshotSource, d DiskScanner, ui DiskUI
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
+
+	mux.HandleFunc("POST /api/disk/trash", func(rw http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(rw, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if body.Path == "" || strings.ContainsRune(body.Path, 0) || !filepath.IsAbs(body.Path) {
+			http.Error(rw, "invalid path", http.StatusBadRequest)
+			return
+		}
+		if ui == nil || d == nil {
+			http.Error(rw, "move to trash unavailable", http.StatusNotImplemented)
+			return
+		}
+		target := filepath.Clean(body.Path)
+		status := d.Status()
+		i := slices.IndexFunc(status.Files, func(f stats.DiskFile) bool { return f.Path == target })
+		switch {
+		case i < 0:
+			http.Error(rw, "file not in scan results", http.StatusNotFound)
+			return
+		case status.State == stats.DiskScanScanning:
+			http.Error(rw, "scan in progress", http.StatusConflict)
+			return
+		case status.Files[i].Protected:
+			http.Error(rw, "protected path", http.StatusForbidden)
+			return
+		}
+		if err := ui.MoveToTrash(target); err != nil {
+			writeJSONError(rw, http.StatusInternalServerError, "trash_failed", err)
+			return
+		}
+		updated, _ := d.Remove(target)
+		writeJSON(rw, updated)
+	})
 }
 
 func writeScanError(rw http.ResponseWriter, err error) {
@@ -161,9 +202,13 @@ func writeScanError(rw http.ResponseWriter, err error) {
 	case errors.Is(err, fs.ErrPermission):
 		code = "permission"
 	}
+	writeJSONError(rw, http.StatusBadRequest, code, err)
+}
+
+func writeJSONError(rw http.ResponseWriter, status int, code string, err error) {
 	rw.Header().Set("Content-Type", "application/json")
 	rw.Header().Set("Cache-Control", "no-store")
-	rw.WriteHeader(http.StatusBadRequest)
+	rw.WriteHeader(status)
 	_ = json.NewEncoder(rw).Encode(struct {
 		Code  string `json:"code"`
 		Error string `json:"error"`

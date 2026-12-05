@@ -44,6 +44,8 @@ type testNativeHost struct {
 	chooseErr     error
 	revealed      []string
 	revealErr     error
+	trashed       []string
+	trashErr      error
 }
 
 func (h *testNativeHost) ChooseDiskDirectory(initial string) (string, bool, error) {
@@ -54,6 +56,11 @@ func (h *testNativeHost) ChooseDiskDirectory(initial string) (string, bool, erro
 func (h *testNativeHost) RevealInFinder(path string) error {
 	h.revealed = append(h.revealed, path)
 	return h.revealErr
+}
+
+func (h *testNativeHost) MoveToTrash(path string) error {
+	h.trashed = append(h.trashed, path)
+	return h.trashErr
 }
 
 type testDiskScanner struct {
@@ -82,6 +89,18 @@ func (d *testDiskScanner) Start(root string) (stats.DiskScanStatus, error) {
 func (d *testDiskScanner) Cancel() stats.DiskScanStatus {
 	d.cancelCalls++
 	return d.status
+}
+
+func (d *testDiskScanner) Remove(path string) (stats.DiskScanStatus, bool) {
+	for i, f := range d.status.Files {
+		if f.Path == path {
+			d.status.Files = append(d.status.Files[:i:i], d.status.Files[i+1:]...)
+			d.status.ScannedFiles--
+			d.status.ScannedBytes -= f.Size
+			return d.status, true
+		}
+	}
+	return d.status, false
 }
 
 type testUpdates struct {
@@ -430,7 +449,7 @@ func TestDiskDetailAPIAndNativeCapabilities(t *testing.T) {
 	if err := json.Unmarshal(stateRW.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.DefaultRoot != root || got.Capabilities.ChooseDir || got.Capabilities.Reveal || len(got.Presets) != 1 || got.Scan.ID != 2 {
+	if got.DefaultRoot != root || got.Capabilities.ChooseDir || got.Capabilities.Reveal || got.Capabilities.Trash || len(got.Presets) != 1 || got.Scan.ID != 2 {
 		t.Fatalf("unexpected /api/disk payload: %+v", got)
 	}
 
@@ -452,7 +471,7 @@ func TestDiskDetailAPIAndNativeCapabilities(t *testing.T) {
 	if err := json.Unmarshal(nativeStateRW.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Capabilities.ChooseDir || !got.Capabilities.Reveal {
+	if !got.Capabilities.ChooseDir || !got.Capabilities.Reveal || !got.Capabilities.Trash {
 		t.Fatalf("native host capabilities = %+v", got.Capabilities)
 	}
 
@@ -517,6 +536,93 @@ func TestDiskDetailAPIAndNativeCapabilities(t *testing.T) {
 	}
 	if rw := request(nh, "POST", "/api/disk/reveal", `{"path":`+jsonQuote(filepath.Join(root, "missing.bin"))+`}`); rw.Code != http.StatusNotFound {
 		t.Fatalf("missing reveal status = %d, want 404", rw.Code)
+	}
+}
+
+func TestDiskTrash(t *testing.T) {
+	root := "/Users/demo/Downloads"
+	big := stats.DiskFile{Name: "big.dmg", Dir: root, Path: root + "/big.dmg", Size: 800, LogicalSize: 800}
+	small := stats.DiskFile{Name: "small.zip", Dir: root, Path: root + "/small.zip", Size: 100, LogicalSize: 100}
+	bundled := stats.DiskFile{Name: "Payload", Dir: root + "/Tool.app/Contents", Path: root + "/Tool.app/Contents/Payload", Size: 50, LogicalSize: 50, Protected: true}
+	newScanner := func() *testDiskScanner {
+		return &testDiskScanner{status: stats.DiskScanStatus{
+			ID:             1,
+			State:          stats.DiskScanCompleted,
+			Root:           root,
+			ScannedFiles:   10,
+			ScannedBytes:   1000,
+			SkippedSamples: []string{},
+			Files:          []stats.DiskFile{big, small, bundled},
+			Limit:          100,
+		}}
+	}
+	trash := func(h http.Handler, path string) *httptest.ResponseRecorder {
+		return request(h, "POST", "/api/disk/trash", `{"path":`+jsonQuote(path)+`}`)
+	}
+
+	browser := Handler(&testHost{}, fixedSnapshots{}, newScanner(), nil, LocaleEn)
+	if rw := trash(browser, big.Path); rw.Code != http.StatusNotImplemented {
+		t.Fatalf("browser trash status = %d, want 501", rw.Code)
+	}
+
+	scanner := newScanner()
+	native := &testNativeHost{testHost: &testHost{}}
+	h := Handler(native, fixedSnapshots{}, scanner, nil, LocaleEn)
+
+	for name, body := range map[string]string{
+		"malformed": `{broken`,
+		"empty":     `{"path":""}`,
+		"relative":  `{"path":"big.dmg"}`,
+		"nul":       `{"path":"/Users/demo/a\u0000b"}`,
+	} {
+		if rw := request(h, "POST", "/api/disk/trash", body); rw.Code != http.StatusBadRequest {
+			t.Errorf("%s trash status = %d, want 400", name, rw.Code)
+		}
+	}
+	if rw := trash(h, root+"/unlisted.bin"); rw.Code != http.StatusNotFound {
+		t.Fatalf("unlisted trash status = %d, want 404", rw.Code)
+	}
+	if rw := trash(h, bundled.Path); rw.Code != http.StatusForbidden {
+		t.Fatalf("protected trash status = %d, want 403", rw.Code)
+	}
+
+	scanner.status.State = stats.DiskScanScanning
+	if rw := trash(h, big.Path); rw.Code != http.StatusConflict {
+		t.Fatalf("trash while scanning status = %d, want 409", rw.Code)
+	}
+	scanner.status.State = stats.DiskScanCompleted
+	if len(native.trashed) != 0 {
+		t.Fatalf("rejected requests reached the host: %v", native.trashed)
+	}
+
+	native.trashErr = errors.New("permission denied")
+	rw := trash(h, big.Path)
+	var errBody struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rw.Body.Bytes(), &errBody); err != nil || rw.Code != http.StatusInternalServerError ||
+		errBody.Code != "trash_failed" || errBody.Error != "permission denied" {
+		t.Fatalf("failed trash = %d %s", rw.Code, rw.Body.String())
+	}
+	if len(scanner.status.Files) != 3 {
+		t.Fatal("a failed trash must keep the file listed")
+	}
+
+	native.trashErr = nil
+	rw = trash(h, root+"/./big.dmg")
+	var got stats.DiskScanStatus
+	if err := json.Unmarshal(rw.Body.Bytes(), &got); err != nil || rw.Code != http.StatusOK {
+		t.Fatalf("trash status = %d body = %s", rw.Code, rw.Body.String())
+	}
+	if len(got.Files) != 2 || got.Files[0].Path != small.Path || got.ScannedFiles != 9 || got.ScannedBytes != 200 {
+		t.Fatalf("status after trash = %+v", got)
+	}
+	if native.trashed[len(native.trashed)-1] != big.Path {
+		t.Fatalf("trashed = %v, want cleaned %s", native.trashed, big.Path)
+	}
+	if rw := trash(h, big.Path); rw.Code != http.StatusNotFound {
+		t.Fatalf("second trash status = %d, want 404", rw.Code)
 	}
 }
 

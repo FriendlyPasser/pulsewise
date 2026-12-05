@@ -74,6 +74,21 @@
     <p>{{.DiskNotePermissions}}</p>
   </footer>
 </main>
+<div class="confirm-backdrop" id="trashConfirm" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="trashConfirmTitle" aria-describedby="trashConfirmPath">
+    <div class="confirm-title" id="trashConfirmTitle"></div>
+    <div class="confirm-file">
+      <span class="confirm-name" id="trashConfirmName"></span>
+      <span class="confirm-size" id="trashConfirmSize"></span>
+    </div>
+    <div class="confirm-path" id="trashConfirmPath"></div>
+    <div class="confirm-note" id="trashConfirmNote"></div>
+    <div class="confirm-actions">
+      <button type="button" class="btn-secondary" id="trashCancelBtn"></button>
+      <button type="button" class="btn-danger" id="trashConfirmBtn"></button>
+    </div>
+  </div>
+</div>
 <script src="disk.js"></script>
 </body>
 </html>

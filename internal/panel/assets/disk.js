@@ -50,6 +50,13 @@
       emptyDone: "该目录中未找到占用本地空间的文件",
       revealInFinder: "在 Finder 中显示",
       revealFailed: "无法在 Finder 中显示该文件（可能已被移动或删除）。",
+      moveToTrash: "移到废纸篓",
+      trashConfirmTitle: "将此文件移到废纸篓？",
+      trashConfirmNote: "之后可在废纸篓中恢复。",
+      cancel: "取消",
+      trashFailed: function (reason) {
+        return reason ? "无法移到废纸篓：" + reason : "无法移到废纸篓。";
+      },
       scanRequestFailed: "无法开始扫描，请检查目录路径是否存在且有权限读取。",
       scanErrors: {
         invalid_root: "请输入有效的绝对路径或以 ~/ 开头的路径。",
@@ -107,6 +114,13 @@
       emptyDone: "No files using local disk space were found",
       revealInFinder: "Show in Finder",
       revealFailed: "Unable to reveal this file in Finder (it may have been moved or removed).",
+      moveToTrash: "Move to Trash",
+      trashConfirmTitle: "Move this file to the Trash?",
+      trashConfirmNote: "You can restore it from the Trash later.",
+      cancel: "Cancel",
+      trashFailed: function (reason) {
+        return reason ? "Couldn't move to Trash: " + reason : "Couldn't move to Trash.";
+      },
       scanRequestFailed: "Unable to start scan. Check that the folder exists and is readable.",
       scanErrors: {
         invalid_root: "Enter a valid absolute path or a path starting with ~/.",
@@ -161,11 +175,12 @@
   var inputInitialized = false;
   var lastScan = null;
   var lastPresets = [];
-  var capabilities = { chooseDir: false, reveal: false };
+  var capabilities = { chooseDir: false, reveal: false, trash: false };
   var clientError = "";
   var mutationEpoch = 0;
   var refreshSeq = 0;
   var choosingDir = false;
+  var pendingTrash = null;
 
   function syncActionButtons(scanning) {
     $("startScanBtn").disabled = scanning || choosingDir;
@@ -267,6 +282,63 @@
     });
   }
 
+  function openTrashConfirm(file) {
+    var msg = messages();
+    pendingTrash = file;
+    $("trashConfirmTitle").textContent = msg.trashConfirmTitle;
+    $("trashConfirmName").textContent = file.name;
+    $("trashConfirmSize").textContent = diskSize(file.size);
+    $("trashConfirmPath").textContent = file.path;
+    $("trashConfirmNote").textContent = msg.trashConfirmNote;
+    $("trashCancelBtn").textContent = msg.cancel;
+    $("trashConfirmBtn").textContent = msg.moveToTrash;
+    $("trashConfirmBtn").disabled = false;
+    $("trashConfirm").hidden = false;
+    $("trashCancelBtn").focus();
+  }
+
+  function closeTrashConfirm() {
+    pendingTrash = null;
+    $("trashConfirm").hidden = true;
+  }
+
+  function trashFailure(r) {
+    return r.text().then(function (text) {
+      try {
+        var parsed = JSON.parse(text);
+        if (parsed && parsed.error) return parsed.error;
+      } catch (_) {}
+      return "";
+    });
+  }
+
+  function moveToTrash() {
+    var file = pendingTrash;
+    if (!file || $("trashConfirmBtn").disabled) return;
+    $("trashConfirmBtn").disabled = true;
+    showRevealError("");
+    var epoch = ++mutationEpoch;
+    fetch("/api/disk/trash", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: file.path })
+    }).then(function (r) {
+      if (!r.ok) {
+        return trashFailure(r).then(function (reason) {
+          closeTrashConfirm();
+          showRevealError(messages().trashFailed(reason));
+        });
+      }
+      return r.json().then(function (scan) {
+        closeTrashConfirm();
+        if (epoch === mutationEpoch) renderScan(scan);
+      });
+    }).catch(function () {
+      closeTrashConfirm();
+      showRevealError(messages().trashFailed(""));
+    });
+  }
+
   function renderFiles(scan, msg) {
     var files = scan.files || [];
     var list = $("fileList");
@@ -305,6 +377,14 @@
             revealFile(file.path);
           });
           actions.appendChild(revealBtn);
+        }
+        if (capabilities.trash && !file.protected && scan.state !== "scanning") {
+          var trashBtn = el("button", "reveal-btn trash-btn", msg.moveToTrash);
+          trashBtn.type = "button";
+          trashBtn.addEventListener("click", function () {
+            openTrashConfirm(file);
+          });
+          actions.appendChild(trashBtn);
         }
         top.appendChild(actions);
         item.appendChild(top);
@@ -418,7 +498,7 @@
 
   function render(data) {
     var msg = messages();
-    capabilities = (data && data.capabilities) || { chooseDir: false, reveal: false };
+    capabilities = (data && data.capabilities) || { chooseDir: false, reveal: false, trash: false };
     $("chooseDirBtn").hidden = !capabilities.chooseDir;
 
     renderCapacity(data && data.disk, msg);
@@ -558,6 +638,18 @@
       choosingDir = false;
       syncActionButtons(lastScan && lastScan.state === "scanning");
     });
+  });
+
+  $("trashCancelBtn").addEventListener("click", closeTrashConfirm);
+  $("trashConfirmBtn").addEventListener("click", moveToTrash);
+  $("trashConfirm").addEventListener("click", function (e) {
+    if (e.target === $("trashConfirm")) closeTrashConfirm();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pendingTrash) {
+      e.preventDefault();
+      closeTrashConfirm();
+    }
   });
 
   document.addEventListener("visibilitychange", function () {

@@ -182,6 +182,7 @@ def check(binary):
                 disk_detail = json.load(response)
             assert disk_detail["capabilities"]["chooseDir"] is False
             assert disk_detail["capabilities"]["reveal"] is False
+            assert disk_detail["capabilities"]["trash"] is False
             assert disk_detail["scan"]["state"] == "idle"
 
             with tempfile.TemporaryDirectory() as scan_dir:
@@ -226,6 +227,15 @@ def check(binary):
                 except urllib.error.HTTPError as error:
                     assert error.code == 501
                     error.close()
+
+                try:
+                    request("/api/disk/trash", {"path": big_path})
+                    raise AssertionError("browser host moved file to Trash")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 501
+                    error.close()
+                assert files[0]["protected"] is False
+                assert os.path.exists(big_path)
 
             try:
                 request("/api/disk/choose", {})

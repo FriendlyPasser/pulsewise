@@ -132,6 +132,14 @@ func revealInFinder(path string) error {
 	return exec.Command("/usr/bin/open", "-R", path).Run()
 }
 
+// MoveToTrash never deletes: the file stays recoverable from the Trash.
+func (h *host) MoveToTrash(path string) error {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return errors.New("invalid path")
+	}
+	return moveToTrash(path)
+}
+
 func (h *host) Quit() { h.app.Quit() }
 
 // Run starts the app and blocks until it quits.
