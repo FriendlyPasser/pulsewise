@@ -41,6 +41,7 @@ type DiskFile struct {
 	Path        string `json:"path"`
 	Size        uint64 `json:"size"`        // allocated on-disk bytes (st_blocks * 512 on Darwin)
 	LogicalSize uint64 `json:"logicalSize"` // logical st_size bytes
+	Protected   bool   `json:"protected"`   // see IsProtectedPath
 }
 
 type DiskScopePreset struct {
@@ -274,6 +275,48 @@ func (s *DiskScanner) Cancel() DiskScanStatus {
 	return s.clonedStatusLocked()
 }
 
+// Remove drops path from a finished scan's results after the file left the
+// disk, so totals keep matching the list without a rescan. It refuses while a
+// scan is running because the next progress flush would bring the file back.
+func (s *DiskScanner) Remove(path string) (DiskScanStatus, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status.State == DiskScanScanning {
+		return s.clonedStatusLocked(), false
+	}
+	i := slices.IndexFunc(s.status.Files, func(f DiskFile) bool { return f.Path == path })
+	if i < 0 {
+		return s.clonedStatusLocked(), false
+	}
+	size := s.status.Files[i].Size
+	s.status.Files = slices.Delete(s.status.Files, i, i+1)
+	if s.status.ScannedFiles > 0 {
+		s.status.ScannedFiles--
+	}
+	s.status.ScannedBytes -= min(size, s.status.ScannedBytes)
+	return s.clonedStatusLocked(), true
+}
+
+// IsProtectedPath reports whether path lies under the system-owned /System or
+// /Library trees, or inside an application bundle, where removing a single
+// file can break macOS or the app.
+func IsProtectedPath(path string) bool {
+	// APFS volumes are case-insensitive by default, and a scan root typed as
+	// "/library" yields child paths in that spelling.
+	clean := strings.ToLower(filepath.Clean(path))
+	for _, root := range []string{"/system", "/library"} {
+		if clean == root || strings.HasPrefix(clean, root+"/") {
+			return true
+		}
+	}
+	for dir := filepath.Dir(clean); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		if strings.HasSuffix(filepath.Base(dir), ".app") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc, gen uint64, root string) {
 	defer scanCancel()
 
@@ -455,8 +498,10 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 						LogicalSize: fs.Logical,
 					}
 					if len(top) < s.limit {
+						candidate.Protected = IsProtectedPath(childPath)
 						heap.Push(&top, candidate)
 					} else if fileBetter(candidate, top[0]) {
+						candidate.Protected = IsProtectedPath(childPath)
 						top[0] = candidate
 						heap.Fix(&top, 0)
 					}

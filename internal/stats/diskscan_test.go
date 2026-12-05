@@ -282,3 +282,90 @@ func TestResolveScanRootAndDefaultDiskScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestIsProtectedPath(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"/System", true},
+		{"/System/Library/Kernels/kernel", true},
+		{"/Library/Caches/big.bin", true},
+		{"/library/Caches/big.bin", true},
+		{"/Applications/Foo.app/Contents/MacOS/Foo", true},
+		{"/Users/demo/Downloads/Old.APP/Contents/Resources/x.dat", true},
+		{"/Users/demo/Library/Caches/big.bin", false},
+		{"/Users/demo/Downloads/archive.dmg", false},
+		{"/Users/demo/Downloads/Installer.app", false},
+		{"/Users/demo/Downloads/app/x.bin", false},
+		{"/Systematic/x.bin", false},
+		{"/Library2/x.bin", false},
+		{"/Users/demo/../../Library/x.bin", true},
+	}
+	for _, tc := range cases {
+		if got := IsProtectedPath(tc.path); got != tc.want {
+			t.Errorf("IsProtectedPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestDiskScannerMarksFilesInsideAppBundlesProtected(t *testing.T) {
+	root := t.TempDir()
+	writeRealFile(t, filepath.Join(root, "Tool.app", "Contents", "payload.bin"), 32*1024)
+	writeRealFile(t, filepath.Join(root, "loose.bin"), 16*1024)
+
+	scanner := newDiskScanner(context.Background(), 10, root)
+	if _, err := scanner.Start(root); err != nil {
+		t.Fatal(err)
+	}
+	got := waitForTerminalScan(t, scanner)
+	protected := map[string]bool{}
+	for _, f := range got.Files {
+		protected[f.Name] = f.Protected
+	}
+	if len(protected) != 2 || !protected["payload.bin"] || protected["loose.bin"] {
+		t.Fatalf("protected flags = %v", protected)
+	}
+}
+
+func TestDiskScannerRemove(t *testing.T) {
+	root := t.TempDir()
+	writeRealFile(t, filepath.Join(root, "big.bin"), 64*1024)
+	writeRealFile(t, filepath.Join(root, "small.bin"), 16*1024)
+
+	scanner := newDiskScanner(context.Background(), 10, root)
+	if _, err := scanner.Start(root); err != nil {
+		t.Fatal(err)
+	}
+	before := waitForTerminalScan(t, scanner)
+	if len(before.Files) != 2 {
+		t.Fatalf("files = %+v", before.Files)
+	}
+	big := before.Files[0]
+
+	after, ok := scanner.Remove(big.Path)
+	if !ok {
+		t.Fatal("Remove of a listed file must succeed")
+	}
+	if len(after.Files) != 1 || after.Files[0].Name != "small.bin" {
+		t.Fatalf("files after remove = %+v", after.Files)
+	}
+	if after.ScannedFiles != before.ScannedFiles-1 || after.ScannedBytes != before.ScannedBytes-big.Size {
+		t.Fatalf("totals after remove = %d files / %d bytes, before %d / %d, removed size %d",
+			after.ScannedFiles, after.ScannedBytes, before.ScannedFiles, before.ScannedBytes, big.Size)
+	}
+	if st := scanner.Status(); len(st.Files) != 1 {
+		t.Fatalf("Status after remove = %+v", st.Files)
+	}
+
+	if _, ok := scanner.Remove(big.Path); ok {
+		t.Fatal("Remove of an already removed file must report false")
+	}
+
+	scanner.mu.Lock()
+	scanner.status.State = DiskScanScanning
+	scanner.mu.Unlock()
+	if st, ok := scanner.Remove(after.Files[0].Path); ok || len(st.Files) != 1 {
+		t.Fatalf("Remove while scanning = %+v, %v; want unchanged, false", st.Files, ok)
+	}
+}
