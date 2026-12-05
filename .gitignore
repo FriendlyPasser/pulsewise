@@ -4,3 +4,4 @@ Pulsewise.html
 .DS_Store
 dist/
 scripts/
+.audit/
