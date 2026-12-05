@@ -57,6 +57,7 @@ function makeNode(tag, id) {
       for (const fn of listeners.get(type) || []) fn(event || {});
     },
     click() { node.dispatchEvent("click", {}); },
+    focus() { makeNode.focused = node; },
     appendChild(child) { children.push(child); return child; },
     getBoundingClientRect() { return { height: 40 }; },
   };
@@ -614,7 +615,7 @@ async function checkDiskDetail() {
       { id: "desktop", path: "/Users/demo/Desktop" },
       { id: "home", path: "/Users/demo" },
     ],
-    capabilities: { chooseDir: true, reveal: true },
+    capabilities: { chooseDir: true, reveal: true, trash: true },
     scan: {
       id: 0,
       state: "idle",
@@ -637,6 +638,7 @@ async function checkDiskDetail() {
   let deferredDiskFetch = null;
   let nextChooseResponse = { path: "/Users/demo/Projects", cancelled: false };
   let nextCancelResponse = null;
+  let nextTrashResponse = null;
 
   const doc = {
     documentElement: { lang: "zh-CN" },
@@ -690,6 +692,14 @@ async function checkDiskDetail() {
       if (url === "/api/disk/reveal") {
         return Promise.resolve({ ok: true });
       }
+      if (url === "/api/disk/trash") {
+        const { ok, payload } = nextTrashResponse;
+        return Promise.resolve({
+          ok,
+          json() { return Promise.resolve(payload); },
+          text() { return Promise.resolve(JSON.stringify(payload)); },
+        });
+      }
       throw new Error("unexpected URL: " + url);
     },
     setInterval(cb, ms) {
@@ -736,11 +746,15 @@ async function checkDiskDetail() {
     skippedSamples: [],
     incomplete: false,
     truncated: false,
-    files: [],
+    files: [
+      { name: "archive.dmg", dir: "/Users/demo/Desktop", path: "/Users/demo/Desktop/archive.dmg", size: 8e9, logicalSize: 8e9 },
+    ],
     limit: 100,
   };
   el("startScanBtn").click();
   await flush();
+  assert.deepEqual(el("fileList").children[0].children[0].children[1].children.map(n => n.textContent), ["8.0 GB", "在 Finder 中显示"],
+    "a running scan must not offer Move to Trash");
   assert.equal(el("cancelScanBtn").hidden, false);
   assert.equal(el("startScanBtn").disabled, true);
   assert.equal(timers.size, 1, "scanning must start 300ms polling");
@@ -764,7 +778,7 @@ async function checkDiskDetail() {
       truncated: false,
       files: [
         { name: "archive.dmg", dir: "/Users/demo/Desktop", path: "/Users/demo/Desktop/archive.dmg", size: 8e9, logicalSize: 8e9 },
-        { name: "clip.mov", dir: "/Users/demo/Desktop/sub", path: "/Users/demo/Desktop/sub/clip.mov", size: 4e9, logicalSize: 0 },
+        { name: "clip.mov", dir: "/Users/demo/Desktop/sub", path: "/Users/demo/Desktop/sub/clip.mov", size: 4e9, logicalSize: 0, protected: true },
       ],
       limit: 100,
     },
@@ -798,6 +812,60 @@ async function checkDiskDetail() {
   await flush();
   const revealReq = requests.find(r => r.url === "/api/disk/reveal");
   assert.deepEqual(revealReq.body, { path: "/Users/demo/Desktop/archive.dmg" });
+
+  const actionLabels = row => el("fileList").children[row].children[0].children[1].children.map(n => n.textContent);
+  const trashButton = () => el("fileList").children[0].children[0].children[1].children[2];
+  const trashRequests = () => requests.filter(r => r.url === "/api/disk/trash");
+  assert.deepEqual(actionLabels(0), ["8.0 GB", "在 Finder 中显示", "移到废纸篓"]);
+  assert.deepEqual(actionLabels(1), ["4.0 GB", "在 Finder 中显示"], "protected files must not offer Move to Trash");
+
+  trashButton().click();
+  assert.equal(el("trashConfirm").hidden, false);
+  assert.equal(el("trashConfirmName").textContent, "archive.dmg");
+  assert.equal(el("trashConfirmSize").textContent, "8.0 GB");
+  assert.equal(el("trashConfirmPath").textContent, "/Users/demo/Desktop/archive.dmg");
+  assert.equal(el("trashConfirmBtn").textContent, "移到废纸篓");
+  assert.equal(makeNode.focused, el("trashCancelBtn"), "opening the confirmation must focus Cancel");
+  for (const fn of docListeners.get("keydown") || []) fn({ key: "Escape", preventDefault() {} });
+  assert.equal(el("trashConfirm").hidden, true, "Esc must dismiss the confirmation");
+
+  trashButton().click();
+  el("trashCancelBtn").click();
+  assert.equal(el("trashConfirm").hidden, true);
+  assert.equal(trashRequests().length, 0, "cancelling must not move anything to the Trash");
+
+  nextTrashResponse = { ok: false, payload: { code: "trash_failed", error: "Operation not permitted" } };
+  trashButton().click();
+  el("trashConfirmBtn").click();
+  await flush();
+  await flush();
+  assert.equal(el("trashConfirm").hidden, true);
+  assert.equal(el("revealError").hidden, false);
+  assert.equal(el("revealError").textContent, "无法移到废纸篓：Operation not permitted");
+  assert.equal(el("fileList").children.length, 2, "a failed move must keep the row");
+
+  const remainingScan = {
+    ...diskState.scan,
+    scannedFiles: 39,
+    scannedBytes: 4e9,
+    files: diskState.scan.files.slice(1),
+  };
+  nextTrashResponse = { ok: true, payload: remainingScan };
+  trashButton().click();
+  el("trashConfirmBtn").click();
+  await flush();
+  await flush();
+  assert.deepEqual(trashRequests().at(-1).body, { path: "/Users/demo/Desktop/archive.dmg" });
+  assert.equal(el("trashConfirm").hidden, true);
+  assert.equal(el("revealError").hidden, true);
+  assert.equal(el("fileList").children.length, 1);
+  assert.equal(el("fileList").children[0].children[0].children[0].textContent, "clip.mov");
+  assert.equal(el("scanTotalsMeta").textContent, "39 个文件 · 5 个目录 · 实占 4.0 GB");
+
+  diskState = { ...diskState, capabilities: { chooseDir: true, reveal: true, trash: false }, scan: { ...diskState.scan, files: [diskState.scan.files[0]] } };
+  for (const fn of docListeners.get("visibilitychange") || []) fn();
+  await flush();
+  assert.deepEqual(actionLabels(0), ["8.0 GB", "在 Finder 中显示"], "hosts without trash support must not offer it");
 
   // Choosing folder starts scan on picked path.
   nextScanResponse = {

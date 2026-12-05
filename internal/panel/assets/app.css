@@ -23,6 +23,7 @@
   --net-down: #4CD964;
   --net-up: #FF6B8A;
   --warning: #F5A524;
+  --danger: #FF5F57;
 }
 
 @media (prefers-color-scheme: light) {
@@ -47,6 +48,7 @@
     --net-down: #1F8B4C;
     --net-up: #C93B5B;
     --warning: #B86A00;
+    --danger: #D93A2F;
   }
   .card .metric { border-color: #EDEDF0; }
 }
@@ -743,6 +745,68 @@ body.detail-body {
   cursor: pointer;
 }
 .reveal-btn:hover { background: var(--hover); border-color: var(--disk); color: var(--disk); }
+.reveal-btn.trash-btn:hover { border-color: var(--danger); color: var(--danger); }
+
+.btn-danger {
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--danger);
+  color: #FFFFFF;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.btn-danger:hover:not(:disabled) { opacity: 0.9; }
+.btn-danger:disabled { opacity: 0.55; cursor: default; }
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.confirm-backdrop[hidden] { display: none; }
+.confirm-card {
+  width: 100%;
+  max-width: 380px;
+  padding: 14px;
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.confirm-title { font-size: 13px; font-weight: 600; }
+.confirm-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.confirm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.confirm-size { color: var(--disk); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.confirm-path {
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-all;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.confirm-note { font-size: 11px; color: var(--muted); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 .file-dir {
   font-size: 11px;
