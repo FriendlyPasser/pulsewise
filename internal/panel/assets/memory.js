@@ -37,7 +37,8 @@
     return node;
   }
 
-  var expanded = Object.create(null);
+  var appRows = new Map();
+  var latestUnattributed = [];
   var unattributedOpen = false;
   var lastAreaKey = "";
   var timer = null;
@@ -94,57 +95,67 @@
     return d;
   }
 
-  function renderProcesses(container, procs) {
-    container.textContent = "";
-    for (var i = 0; i < procs.length; i++) {
-      var p = procs[i];
-      var row = el("div", "proc-row");
-      var info = el("span", "proc-info");
-      info.appendChild(el("span", "proc-name", p.name));
-      info.appendChild(el("span", "proc-pid", "PID " + p.pid));
-      row.appendChild(info);
-      row.appendChild(el("span", "proc-mem", size(p.memory)));
-      container.appendChild(row);
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function trimRows(container, count) {
+    while (container.children.length > count) {
+      container.removeChild(container.children[container.children.length - 1]);
     }
   }
 
-  function makeAppItem(app, maxMem, msg) {
-    var isOpen = !!expanded[app.name];
-    var item = el("div", "app-item" + (isOpen ? " expanded" : ""));
+  function renderProcesses(container, procs) {
+    for (var i = 0; i < procs.length; i++) {
+      var p = procs[i];
+      var row = container.children[i];
+      if (!row) {
+        row = el("div", "proc-row");
+        var info = el("span", "proc-info");
+        info.appendChild(el("span", "proc-name"));
+        info.appendChild(el("span", "proc-pid"));
+        row.appendChild(info);
+        row.appendChild(el("span", "proc-mem"));
+        container.appendChild(row);
+      }
+      setText(row.children[0].children[0], p.name);
+      setText(row.children[0].children[1], "PID " + p.pid);
+      setText(row.children[1], size(p.memory));
+    }
+    trimRows(container, procs.length);
+  }
+
+  function makeAppRow(name) {
+    var item = el("div", "app-item");
     var row = el("button", "app-row");
     row.type = "button";
-    row.setAttribute("aria-expanded", String(isOpen));
+    row.setAttribute("aria-expanded", "false");
 
     var top = el("div", "app-row-top");
     var main = el("span", "app-main");
     var chevron = el("span", "row-chevron", "›");
     chevron.setAttribute("aria-hidden", "true");
     main.appendChild(chevron);
-    main.appendChild(el("span", "app-name", app.name));
-    var procs = app.processes || [];
-    main.appendChild(el("span", "app-procs", msg.procsCount(procs.length)));
+    main.appendChild(el("span", "app-name", name));
+    var count = el("span", "app-procs");
+    main.appendChild(count);
     top.appendChild(main);
-    top.appendChild(el("span", "app-mem", size(app.memory)));
+    var memory = el("span", "app-mem");
+    top.appendChild(memory);
     row.appendChild(top);
 
     var bar = el("span", "app-bar");
     var fill = el("span", "app-bar-fill");
-    var pct = maxMem > 0 ? Math.max(2, Math.min(100, app.memory / maxMem * 100)) : 0;
-    fill.style.width = pct.toFixed(1) + "%";
     bar.appendChild(fill);
     row.appendChild(bar);
 
     var procList = el("div", "proc-list");
-    procList.hidden = !isOpen;
-    renderProcesses(procList, procs);
+    procList.hidden = true;
+    var entry = { item: item, count: count, memory: memory, fill: fill, procList: procList, procs: [] };
 
     row.addEventListener("click", function () {
-      var open = !expanded[app.name];
-      if (open) {
-        expanded[app.name] = true;
-      } else {
-        delete expanded[app.name];
-      }
+      var open = procList.hidden;
+      if (open) renderProcesses(procList, entry.procs);
       item.classList.toggle("expanded", open);
       row.setAttribute("aria-expanded", String(open));
       procList.hidden = !open;
@@ -152,28 +163,40 @@
 
     item.appendChild(row);
     item.appendChild(procList);
-    return item;
+    return entry;
   }
 
   function renderApps(apps, msg) {
     var list = $("appList");
-    list.textContent = "";
-    $("appCount").textContent = msg.appsCount(apps.length);
+    setText($("appCount"), msg.appsCount(apps.length));
 
     if (!apps.length) {
-      expanded = Object.create(null);
-      list.appendChild(el("div", "empty-state", msg.emptyApps));
+      if (appRows.size || !list.children.length) {
+        list.textContent = "";
+        list.appendChild(el("div", "empty-state"));
+      }
+      setText(list.children[0], msg.emptyApps);
+      appRows.clear();
       return;
     }
 
-    var nextExpanded = Object.create(null);
+    var nextRows = new Map();
     var maxMem = apps[0].memory || 0;
     for (var i = 0; i < apps.length; i++) {
       var app = apps[i];
-      if (expanded[app.name]) nextExpanded[app.name] = true;
-      list.appendChild(makeAppItem(app, maxMem, msg));
+      var entry = appRows.get(app.name) || makeAppRow(app.name);
+      nextRows.set(app.name, entry);
+      entry.procs = app.processes || [];
+      setText(entry.count, msg.procsCount(entry.procs.length));
+      setText(entry.memory, size(app.memory));
+      var pct = maxMem > 0 ? Math.max(2, Math.min(100, app.memory / maxMem * 100)) : 0;
+      entry.fill.style.width = pct.toFixed(1) + "%";
+      if (!entry.procList.hidden) renderProcesses(entry.procList, entry.procs);
+      var target = list.children[i];
+      if (target !== entry.item) list.insertBefore(entry.item, target || null);
     }
-    expanded = nextExpanded;
+    trimRows(list, apps.length);
+    appRows = nextRows;
   }
 
   function syncUnattributedVisibility() {
@@ -199,7 +222,7 @@
 
     renderApps((d && d.apps) || [], msg);
 
-    var unattr = (d && d.unattributed) || [];
+    var unattr = latestUnattributed = (d && d.unattributed) || [];
     var card = $("unattributedCard");
     if (!unattr.length) {
       card.hidden = true;
@@ -209,12 +232,13 @@
     card.hidden = false;
     $("unattributedCount").textContent = msg.procsCount(unattr.length);
     $("unattributedMem").textContent = size((d && d.unattributedMemory) || 0);
-    renderProcesses($("unattributedList"), unattr);
+    if (unattributedOpen) renderProcesses($("unattributedList"), unattr);
     syncUnattributedVisibility();
   }
 
   $("unattributedToggle").addEventListener("click", function () {
     unattributedOpen = !unattributedOpen;
+    if (unattributedOpen) renderProcesses($("unattributedList"), latestUnattributed);
     syncUnattributedVisibility();
   });
 

@@ -59,6 +59,20 @@ function makeNode(tag, id) {
     click() { node.dispatchEvent("click", {}); },
     focus() { makeNode.focused = node; },
     appendChild(child) { children.push(child); return child; },
+    insertBefore(child, target) {
+      const from = children.indexOf(child);
+      if (from !== -1) children.splice(from, 1);
+      const to = target === null ? children.length : children.indexOf(target);
+      assert.notEqual(to, -1);
+      children.splice(to, 0, child);
+      return child;
+    },
+    removeChild(child) {
+      const at = children.indexOf(child);
+      assert.notEqual(at, -1);
+      children.splice(at, 1);
+      return child;
+    },
     getBoundingClientRect() { return { height: 40 }; },
   };
   return node;
@@ -418,13 +432,14 @@ async function checkOverviewPanel() {
   assert.equal(stateFetches, hiddenFetches + 3);
 }
 
-async function checkMemoryDetail() {
+async function checkMemoryDetail(benchmark = false) {
   const elements = collectElements("memory.html");
   const docListeners = new Map();
   const winListeners = new Map();
   const timers = new Map();
   let nextTimerID = 1;
   let memoryFetches = 0;
+  let created = 0;
 
   let detail = {
     memory: {
@@ -468,7 +483,7 @@ async function checkMemoryDetail() {
     visibilityState: "visible",
     hidden: false,
     getElementById(id) { assert(elements.has(id), "missing memory markup ID: " + id); return elements.get(id); },
-    createElement(tag) { return makeNode(tag, ""); },
+    createElement(tag) { created++; return makeNode(tag, ""); },
     addEventListener(type, fn) {
       const list = docListeners.get(type) || [];
       list.push(fn);
@@ -501,10 +516,40 @@ async function checkMemoryDetail() {
     },
   };
 
+  if (benchmark) {
+    function processes(count, base) {
+      return Array.from({ length: count }, (_, i) => ({
+        pid: base + i, name: "Process " + i, memory: (count - i) * 1024 ** 2,
+      }));
+    }
+    detail.apps = Array.from({ length: 12 }, (_, i) => ({
+      name: "App " + i, memory: (12 - i) * 1024 ** 3, processes: processes(24, 1000 + i * 100),
+    }));
+    detail.unattributed = processes(96, 5000);
+  }
   vm.runInNewContext(fs.readFileSync(path.join(assets, "memory.js"), "utf8"), context);
   const el = id => elements.get(id);
 
   await flush();
+  if (benchmark) {
+    const [tick] = timers.values();
+    for (const expanded of [false, true]) {
+      if (expanded) el("appList").children[0].children[0].click();
+      for (let i = 0; i < 30; i++) { tick(); await flush(); }
+      created = 0;
+      const samples = 500;
+      const start = performance.now();
+      for (let i = 0; i < samples; i++) {
+        detail.apps[0].memory += 1024 ** 2;
+        detail.apps[0].processes[0].memory += 1024 ** 2;
+        tick();
+        await flush();
+      }
+      console.log(`BenchmarkMemoryRender/${expanded ? "OneExpanded" : "Collapsed"}: ` +
+        `${((performance.now() - start) * 1000 / samples).toFixed(1)} µs/render, ${created / samples} nodes/render (mock DOM)`);
+    }
+    return;
+  }
   assert.equal(memoryFetches, 1);
   assert.equal(timers.size, 1);
   assert.equal(el("detailMemUsed").textContent, "8.0");
@@ -526,13 +571,17 @@ async function checkMemoryDetail() {
   const firstProcList = firstItem.children[1];
   assert.equal(firstRow.getAttribute("aria-expanded"), "false");
   assert.equal(firstProcList.hidden, true);
+  assert.equal(firstProcList.children.length, 0, "collapsed apps need no process nodes");
   firstRow.click();
   assert.equal(firstRow.getAttribute("aria-expanded"), "true");
   assert.equal(firstProcList.hidden, false);
+  assert.equal(firstProcList.children.length, 2);
+  assert.equal(el("unattributedList").children.length, 0, "collapsed system processes need no nodes");
 
   el("unattributedToggle").click();
   assert.equal(el("unattributedToggle").getAttribute("aria-expanded"), "true");
   assert.equal(el("unattributedList").hidden, false);
+  assert.equal(el("unattributedList").children.length, 1);
 
   doc.documentElement.lang = "en";
   const [activeTimer] = Array.from(timers.values());
@@ -544,6 +593,7 @@ async function checkMemoryDetail() {
   assert.equal(el("appCount").textContent, "2 apps");
   assert.equal(el("appList").children[0].children[0].getAttribute("aria-expanded"), "true");
   assert.equal(el("appList").children[0].children[1].hidden, false);
+  assert.equal(el("appList").children[0], firstItem, "polling should retain existing app rows");
   assert.equal(el("appList").children[1].children[0].getAttribute("aria-expanded"), "false");
   assert.equal(el("unattributedList").hidden, false);
 
@@ -593,6 +643,27 @@ async function checkMemoryDetail() {
     assert.equal(el(id).getAttribute("d"), "");
   }
   assert.equal(el("detailMemArea").style.transform, "translateX(0)");
+
+  const secondItem = el("appList").children[1];
+  const [chrome, wechat] = detail.apps;
+  detail.apps = [wechat, { ...chrome, processes: [{ pid: 110, name: "Replacement", memory: 42 * 1024 ** 2 }] }];
+  detail.unattributed = [{ pid: 310, name: "New system process", memory: 768 * 1024 }];
+  resumedTimer();
+  await flush();
+  assert.equal(el("appList").children[0], secondItem);
+  assert.equal(el("appList").children[1], firstItem);
+  assert.equal(firstProcList.children.length, 1);
+  assert.equal(firstProcList.children[0].children[0].children[0].textContent, "Replacement");
+  assert.equal(el("unattributedList").children[0].children[0].children[0].textContent, "New system process");
+  detail.apps = [];
+  resumedTimer();
+  await flush();
+  assert.equal(el("appList").children[0].textContent, "No application processes reported");
+  detail.apps = [chrome];
+  resumedTimer();
+  await flush();
+  assert.equal(el("appList").children.length, 1);
+  assert.equal(el("appList").children[0].children[0].getAttribute("aria-expanded"), "false");
 
   for (const fn of winListeners.get("pagehide") || []) fn();
   assert.equal(timers.size, 0, "polling must stop on pagehide");
@@ -949,4 +1020,5 @@ async function check() {
   console.log("Panel check passed: disk capacity, warnings, unavailable readings, recovery, resize, i18n, memory details, and disk details.");
 }
 
-check().catch(error => { console.error(error); process.exitCode = 1; });
+(process.argv.includes("--bench-memory") ? checkMemoryDetail(true) : check())
+  .catch(error => { console.error(error); process.exitCode = 1; });
