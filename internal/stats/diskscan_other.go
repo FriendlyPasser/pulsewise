@@ -2,7 +2,14 @@
 
 package stats
 
-import "os"
+import (
+	"context"
+	"os"
+)
+
+func newScanDirReader(string) func(context.Context, string) (scanDirectory, error) {
+	return readLegacyScanDirectory
+}
 
 func statDevice(os.FileInfo) (uint64, bool) {
 	return 0, false

@@ -34,28 +34,29 @@ func groupProcesses(procs []rawProcess) MemoryDetail {
 		Apps:         []AppMemory{},
 		Unattributed: []ProcessMemory{},
 	}
-	byPID := make(map[int]rawProcess, len(procs))
-	directApp := make(map[int]string, len(procs))
-	filtered := make([]rawProcess, 0, len(procs))
-	for _, p := range procs {
+	byPID := make(map[int]int, len(procs))
+	directApp := make(map[int]string)
+	for i, p := range procs {
 		if p.pid <= 0 || p.memory == 0 {
 			continue
 		}
-		filtered = append(filtered, p)
-		byPID[p.pid] = p
+		byPID[p.pid] = i
 		if app := outermostAppName(p.path); app != "" {
 			directApp[p.pid] = app
 		}
 	}
 
 	appIndex := make(map[string]int)
-	for _, p := range filtered {
+	for _, p := range procs {
+		if p.pid <= 0 || p.memory == 0 {
+			continue
+		}
 		proc := ProcessMemory{
 			PID:    p.pid,
 			Name:   executableName(p.path, p.name),
 			Memory: p.memory,
 		}
-		app := resolveApp(p.pid, byPID, directApp)
+		app := resolveApp(p.pid, procs, byPID, directApp)
 		if app == "" {
 			detail.Unattributed = append(detail.Unattributed, proc)
 			detail.UnattributedMemory += proc.Memory
@@ -85,24 +86,25 @@ func compareProcessMemory(a, b ProcessMemory) int {
 	return cmp.Or(cmp.Compare(b.Memory, a.Memory), cmp.Compare(a.PID, b.PID))
 }
 
-func resolveApp(pid int, byPID map[int]rawProcess, directApp map[int]string) string {
-	seen := make(map[int]struct{}, 8)
+func resolveApp(pid int, procs []rawProcess, byPID map[int]int, directApp map[int]string) string {
+	var seen [32]int
 	cur := pid
-	for range 32 {
+	for i := range seen {
 		if cur <= 1 {
 			return ""
 		}
-		if _, ok := seen[cur]; ok {
+		if slices.Contains(seen[:i], cur) {
 			return ""
 		}
-		seen[cur] = struct{}{}
+		seen[i] = cur
 		if app := directApp[cur]; app != "" {
 			return app
 		}
-		p, ok := byPID[cur]
+		index, ok := byPID[cur]
 		if !ok {
 			return ""
 		}
+		p := procs[index]
 		if p.rpid > 1 && p.rpid != cur {
 			if app := directApp[p.rpid]; app != "" {
 				return app

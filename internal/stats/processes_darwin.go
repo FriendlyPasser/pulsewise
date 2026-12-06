@@ -40,14 +40,23 @@ static int read_proc_sample(pid_t pid, pid_t *ppid, pid_t *rpid,
 			*rpid = resp;
 		}
 	}
+	if (path_len > 0) {
+		if (proc_pidpath(pid, path, (uint32_t)path_len) <= 0) {
+			path[0] = 0;
+		} else {
+			size_t len = strnlen(path, (size_t)path_len);
+			if (len > 0 && path[len - 1] != '/') {
+				// Go uses the executable basename instead of the process name.
+				if (name_len > 0) name[0] = 0;
+				return 0;
+			}
+		}
+	}
 	char procname[256];
 	procname[0] = 0;
 	if (proc_name(pid, procname, sizeof(procname)) > 0 && procname[0] != 0 && name_len > 0) {
 		strncpy(name, procname, (size_t)(name_len - 1));
 		name[name_len - 1] = 0;
-	}
-	if (path_len > 0 && proc_pidpath(pid, path, (uint32_t)path_len) <= 0) {
-		path[0] = 0;
 	}
 	return 0;
 }
@@ -78,12 +87,12 @@ func readProcesses() []rawProcess {
 	nameBuf := make([]byte, 256)
 	pathBuf := make([]byte, C.PROC_PIDPATHINFO_MAXSIZE)
 	out := make([]rawProcess, 0, count)
+	var ppid, rpid C.pid_t
+	var footprint C.ulonglong
 	for _, pid := range pids[:count] {
 		if pid <= 0 {
 			continue
 		}
-		var ppid, rpid C.pid_t
-		var footprint C.ulonglong
 		if C.read_proc_sample(
 			pid, &ppid, &rpid, &footprint,
 			(*C.char)(unsafe.Pointer(&nameBuf[0])), C.int(len(nameBuf)),

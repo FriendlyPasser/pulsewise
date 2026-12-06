@@ -81,6 +81,39 @@ type fileInode struct {
 	ino uint64
 }
 
+type bulkScanEntry struct {
+	name       string
+	mode       os.FileMode
+	allocated  uint64
+	logical    uint64
+	singleLink bool
+}
+
+type scanDirectory struct {
+	legacy []os.DirEntry
+	bulk   []bulkScanEntry
+}
+
+func readLegacyScanDirectory(_ context.Context, dir string) (scanDirectory, error) {
+	entries, err := os.ReadDir(dir)
+	return scanDirectory{legacy: entries}, err
+}
+
+func (d scanDirectory) entry(i int) (bulkScanEntry, os.DirEntry) {
+	if d.bulk != nil {
+		return d.bulk[i], nil
+	}
+	raw := d.legacy[i]
+	return bulkScanEntry{name: raw.Name(), mode: raw.Type()}, raw
+}
+
+func scanEntryInfo(raw os.DirEntry, path string) (os.FileInfo, error) {
+	if raw != nil {
+		return raw.Info()
+	}
+	return os.Lstat(path)
+}
+
 // DefaultDiskScopes returns the default starting folder (Downloads when
 // available) and existing preset scan directories under home.
 func DefaultDiskScopes(home string) (defaultRoot string, presets []DiskScopePreset) {
@@ -318,6 +351,10 @@ func IsProtectedPath(path string) bool {
 }
 
 func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc, gen uint64, root string) {
+	s.runScanWithReader(ctx, scanCancel, gen, root, newScanDirReader(root))
+}
+
+func (s *DiskScanner) runScanWithReader(ctx context.Context, scanCancel context.CancelFunc, gen uint64, root string, readDir func(context.Context, string) (scanDirectory, error)) {
 	defer scanCancel()
 
 	rootInfo, err := os.Stat(root)
@@ -384,7 +421,7 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 		dir := dirs[last]
 		dirs = dirs[:last]
 
-		entries, err := os.ReadDir(dir)
+		entries, err := readDir(ctx, dir)
 		if err != nil {
 			if ctx.Err() != nil {
 				s.markAppCancelled(gen)
@@ -401,23 +438,31 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 		scannedDirs++
 		maybeFlush()
 
-		for _, entry := range entries {
+		for i := range len(entries.legacy) + len(entries.bulk) {
 			if ctx.Err() != nil {
 				s.markAppCancelled(gen)
 				return
 			}
-			if entry.Type()&os.ModeSymlink != 0 {
+			entry, raw := entries.entry(i)
+			if entry.mode&os.ModeSymlink != 0 {
 				maybeFlush()
 				continue
 			}
-			childPath := filepath.Join(dir, entry.Name())
-			if entry.IsDir() {
+			if !entry.mode.IsDir() && !entry.mode.IsRegular() {
+				maybeFlush()
+				continue
+			}
+			var childPath string
+			if !entry.singleLink {
+				childPath = filepath.Join(dir, entry.name)
+			}
+			if entry.mode.IsDir() {
 				// Avoid scanning the firmlinked Data volume twice when scanning "/".
 				if root == "/" && childPath == "/System/Volumes/Data" {
 					maybeFlush()
 					continue
 				}
-				info, err := entry.Info()
+				info, err := scanEntryInfo(raw, childPath)
 				if err != nil {
 					if !errors.Is(err, os.ErrNotExist) {
 						recordSkipped(childPath)
@@ -439,38 +484,38 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 				maybeFlush()
 				continue
 			}
-			if !entry.Type().IsRegular() {
-				maybeFlush()
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil || info.Mode()&os.ModeSymlink != 0 {
-				maybeFlush()
-				continue
-			}
-			if info.IsDir() {
-				if root == "/" && childPath == "/System/Volumes/Data" {
+			fs := regularFileStat{Allocated: entry.allocated, Logical: entry.logical, Nlink: 1}
+			if !entry.singleLink {
+				info, err := scanEntryInfo(raw, childPath)
+				if err != nil || info.Mode()&os.ModeSymlink != 0 {
 					maybeFlush()
 					continue
 				}
-				if hasDev {
-					if childDev, ok := statDevice(info); ok && childDev != rootDev {
+				if info.IsDir() {
+					if root == "/" && childPath == "/System/Volumes/Data" {
 						maybeFlush()
 						continue
 					}
+					if hasDev {
+						if childDev, ok := statDevice(info); ok && childDev != rootDev {
+							maybeFlush()
+							continue
+						}
+					}
+					dirs = append(dirs, childPath)
+					maybeFlush()
+					continue
 				}
-				dirs = append(dirs, childPath)
-				maybeFlush()
-				continue
-			}
-			if !info.Mode().IsRegular() {
-				maybeFlush()
-				continue
-			}
-			fs, ok := statRegularFile(info)
-			if !ok {
-				maybeFlush()
-				continue
+				if !info.Mode().IsRegular() {
+					maybeFlush()
+					continue
+				}
+				var ok bool
+				fs, ok = statRegularFile(info)
+				if !ok {
+					maybeFlush()
+					continue
+				}
 			}
 
 			scannedFiles++
@@ -490,8 +535,20 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 				if !dup {
 					scannedBytes += fs.Allocated
 					qualifying++
+					if childPath == "" {
+						if len(top) == s.limit {
+							cutoff := top[0]
+							if fs.Allocated < cutoff.Size ||
+								fs.Allocated == cutoff.Size && (fs.Logical < cutoff.LogicalSize ||
+									fs.Logical == cutoff.LogicalSize && cutoff.Dir == dir && entry.name >= cutoff.Name) {
+								maybeFlush()
+								continue
+							}
+						}
+						childPath = filepath.Join(dir, entry.name)
+					}
 					candidate := DiskFile{
-						Name:        entry.Name(),
+						Name:        entry.name,
 						Dir:         dir,
 						Path:        childPath,
 						Size:        fs.Allocated,
