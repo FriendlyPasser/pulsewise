@@ -160,6 +160,7 @@
     return { group: $(id + "Plot"), line: $(id + "Spark"), area: $(id + "Area") };
   });
   var reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  var nativeReducedMotion;
   var sparkState = null;
   var sparkClock = null;
   var sparkFrame = null;
@@ -235,7 +236,7 @@
 
     var now = performance.now();
     var visible = document.visibilityState !== "hidden";
-    var animate = !reducedMotion.matches;
+    var animate = !(nativeReducedMotion ?? reducedMotion.matches);
     if (!visible || !animate) stopSpark();
     var gap = previous ? s.at - previous.at : 0;
     if (visible && animate) {
@@ -272,9 +273,20 @@
     }
   }
 
-  reducedMotion.addEventListener("change", function () {
+  function motionChanged() {
     stopSpark();
     if (sparkState) renderSparks(sparkState, true);
+  }
+  if (typeof reducedMotion.addEventListener === "function") {
+    reducedMotion.addEventListener("change", motionChanged);
+  } else if (typeof reducedMotion.addListener === "function") {
+    reducedMotion.addListener(motionChanged);
+  }
+  window.addEventListener("pulsewise:reduced-motion", function (event) {
+    if (nativeReducedMotion === event.detail) return;
+    var previous = nativeReducedMotion ?? reducedMotion.matches;
+    nativeReducedMotion = event.detail;
+    if (previous !== nativeReducedMotion) motionChanged();
   });
 
   // memory's stacked area, 288×40 with 0 at the foot and the total at the

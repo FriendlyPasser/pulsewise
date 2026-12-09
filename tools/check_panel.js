@@ -434,9 +434,10 @@ async function checkOverviewPanel() {
   assert.equal(stateFetches, hiddenFetches + 3);
 }
 
-async function checkLoadScroll() {
+async function checkLoadScroll(motionAPI = "modern") {
   const elements = collectElements("index.html");
   const docListeners = new Map();
+  const winListeners = new Map();
   const frames = new Map();
   let now = 0;
   let at = 100000;
@@ -447,7 +448,23 @@ async function checkLoadScroll() {
   let reject = false;
   let mediaChange;
   let stateRequests = 0;
-  const media = { matches: false, addEventListener(_, fn) { mediaChange = fn; } };
+  const media = { matches: false };
+  if (motionAPI === "legacy") {
+    media.addListener = fn => { mediaChange = fn; };
+  } else {
+    media.addEventListener = (event, fn) => {
+      assert.equal(event, "change");
+      mediaChange = fn;
+    };
+  }
+  const setReducedMotion = matches => {
+    if (motionAPI === "native") {
+      winListeners.get("pulsewise:reduced-motion")({ detail: matches });
+    } else {
+      media.matches = matches;
+      mediaChange(media);
+    }
+  };
   const document = {
     visibilityState: "visible",
     body: { getBoundingClientRect() { return { height: 600 }; } },
@@ -474,7 +491,7 @@ async function checkLoadScroll() {
   };
   const context = {
     document,
-    window: { addEventListener() {} },
+    window: { addEventListener(type, fn) { winListeners.set(type, fn); } },
     matchMedia(query) { assert.equal(query, "(prefers-reduced-motion: reduce)"); return media; },
     performance: { now: () => now },
     requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
@@ -570,20 +587,30 @@ async function checkLoadScroll() {
   await flush();
   assert.equal((get("cpuArea", "d").match(/Z/g) || []).length, 2, "areas must close independently across sleep");
 
-  media.matches = true;
-  mediaChange();
+  setReducedMotion(true);
   assert.equal(frames.size, 0);
   assert.equal(offset("cpuPlot"), 0);
+  assert.equal(offset("gpuPlot"), 0);
   assert.equal((get("cpuSpark", "d").match(/M/g) || []).length, 2, "reduced motion must also keep the gap");
+  const reducedPath = get("cpuSpark", "d");
+  frame(12500);
+  assert.equal(get("cpuSpark", "d"), reducedPath, "reduced motion must hold between samples");
   at += 1000;
   tick();
   await flush();
   assert.equal(frames.size, 0, "reduced motion must not schedule frames on polls");
-  media.matches = false;
-  mediaChange();
+  assert.notEqual(get("cpuSpark", "d"), reducedPath, "reduced motion must still draw each new sample");
+  if (motionAPI === "native") media.matches = true;
+  setReducedMotion(false);
   assert.equal(frames.size, 1);
+  assert.equal(offset("cpuPlot"), 40.5);
+  frame(13000);
+  assert.equal(offset("cpuPlot"), 31.5, "turning reduced motion off must restore scrolling");
   visibility("hidden");
   assert.equal(frames.size, 0, "hiding must actively cancel the scheduled frame");
+  setReducedMotion(true);
+  setReducedMotion(false);
+  assert.equal(frames.size, 0, "preference changes must not animate a hidden panel");
 }
 
 async function checkMemoryDetail(benchmark = false) {
@@ -1170,6 +1197,8 @@ async function checkDiskDetail() {
 async function check() {
   await checkOverviewPanel();
   await checkLoadScroll();
+  await checkLoadScroll("legacy");
+  await checkLoadScroll("native");
   await checkMemoryDetail();
   await checkDiskDetail();
   console.log("Panel check passed: disk capacity, warnings, unavailable readings, recovery, resize, i18n, memory details, and disk details.");
