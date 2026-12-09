@@ -10,6 +10,9 @@ import (
 // HistoryLen is how many samples a sparkline draws.
 const HistoryLen = 17
 
+// Keep samples outside the 16-second viewport for the display delay and interpolation.
+const loadHistoryLen = HistoryLen + 4
+
 // Sampler owns the latest snapshot and history. Run has one caller; Latest and
 // Subscribe are safe from any goroutine and return independently owned slices.
 type Sampler struct {
@@ -101,14 +104,15 @@ func (s *Sampler) sample() {
 	snap.At = time.Now().UnixMilli()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap.CPU.History = push(s.snap.CPU.History, snap.CPU.Usage)
-	snap.GPU.History = push(s.snap.GPU.History, max(snap.GPU.Usage, 0))
+	snap.CPU.History = push(s.snap.CPU.History, snap.CPU.Usage, loadHistoryLen)
+	snap.GPU.History = push(s.snap.GPU.History, max(snap.GPU.Usage, 0), loadHistoryLen)
+	snap.LoadHistoryAt = push(s.snap.LoadHistoryAt, snap.At, loadHistoryLen)
 	snap.Memory.History = push(s.snap.Memory.History, MemPoint{
 		App: snap.Memory.App, Wired: snap.Memory.Wired, Compressed: snap.Memory.Compressed,
-	})
+	}, HistoryLen)
 	snap.Network.History = push(s.snap.Network.History, NetPoint{
 		Down: snap.Network.Down, Up: snap.Network.Up,
-	})
+	}, HistoryLen)
 	s.snap = snap
 	for ch := range s.subs {
 		// All channel writes and closes happen under mu. If the consumer read
@@ -121,10 +125,10 @@ func (s *Sampler) sample() {
 	}
 }
 
-func push[T any](h []T, v T) []T {
+func push[T any](h []T, v T, limit int) []T {
 	h = append(h, v)
-	if len(h) > HistoryLen {
-		h = h[len(h)-HistoryLen:]
+	if len(h) > limit {
+		h = h[len(h)-limit:]
 	}
 	return h
 }

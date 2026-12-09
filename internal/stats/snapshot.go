@@ -103,11 +103,14 @@ type Snapshot struct {
 	Disk    Disk    `json:"disk"`
 	Network Network `json:"network"`
 	At      int64   `json:"at"`
+	// LoadHistoryAt holds the sample times (Unix milliseconds) shared by CPU and GPU history.
+	LoadHistoryAt []int64 `json:"loadHistoryAt"`
 }
 
 func (s Snapshot) clone() Snapshot {
 	s.CPU.History = slices.Clone(s.CPU.History)
 	s.GPU.History = slices.Clone(s.GPU.History)
+	s.LoadHistoryAt = slices.Clone(s.LoadHistoryAt)
 	s.Memory.History = slices.Clone(s.Memory.History)
 	s.Network.History = slices.Clone(s.Network.History)
 	return s

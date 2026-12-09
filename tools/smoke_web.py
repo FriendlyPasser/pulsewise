@@ -68,8 +68,17 @@ def check(binary):
             assert first["at"] > 0
             assert first["memory"]["total"] > 0
             assert 0 <= first["cpu"]["usage"] <= 100
-            for key in ("cpu", "gpu", "memory", "network"):
+            for key in ("memory", "network"):
                 assert 1 <= len(first[key]["history"]) <= 17
+
+            def check_load_history(state):
+                times = state["loadHistoryAt"]
+                assert 1 <= len(times) <= 21
+                assert len(times) == len(state["cpu"]["history"]) == len(state["gpu"]["history"])
+                assert times[-1] == state["at"]
+                assert all(a < b for a, b in zip(times, times[1:]))
+                assert state["cpu"]["history"][-1] == state["cpu"]["usage"]
+                assert state["gpu"]["history"][-1] == max(state["gpu"]["usage"], 0)
 
             def check_network(state):
                 net = state["network"]
@@ -100,6 +109,7 @@ def check(binary):
 
             check_disk(first)
             check_network(first)
+            check_load_history(first)
 
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
@@ -111,6 +121,7 @@ def check(binary):
                 raise AssertionError("the sampler did not publish a new snapshot")
             check_disk(latest)
             check_network(latest)
+            check_load_history(latest)
             assert len(latest["network"]["history"]) >= 2
 
             with request("/api/update") as response:
