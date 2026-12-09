@@ -473,18 +473,20 @@ async function checkLoadScroll(motionAPI = "modern") {
   };
   const snapshot = () => {
     const times = [];
-    const cpu = [], gpu = [];
+    const cpu = [], gpu = [], network = [];
     for (let t = 80000; t <= at; t += 1000) {
       if (t > beforeSleep && t < wokeAt) continue;
       times.push(t);
       cpu.push(t === 99000 ? 100 : t >= wokeAt ? 35 : 20);
       gpu.push(t === 99000 ? 50 : 10);
+      network.push({ down: t === 99000 ? 10000 : 2500, up: t === 113000 ? 8000 : 1500 });
     }
     return {
       at,
       loadHistoryAt: times.slice(-21),
       cpu: { usage: at === 100000 ? 20 : 35, history: cpu.slice(-21) },
       gpu: { usage: 10, history: gpu.slice(-21) },
+      network: { ...network.at(-1), history: network.slice(-21) },
       memory: {},
       disk: {},
     };
@@ -514,6 +516,25 @@ async function checkLoadScroll(motionAPI = "modern") {
   };
   const get = (id, key) => elements.get(id).getAttribute(key);
   const offset = id => Number(get(id, "transform").match(/translate\(([-.\d]+)/)[1]);
+  const scaleFactor = () => Number(get("netScale", "transform").match(/scale\(1 ([^)]+)\)/)[1]);
+  const netPeak = () => elements.get("netPeak").textContent;
+  const networkEdgeY = x => {
+    const localX = x - offset("netPlot");
+    let start;
+    for (const command of get("netDownSpark", "d").matchAll(/([MCL])([^MCL]+)/g)) {
+      const points = command[2].trim().split(/ +/).map(point => point.split(",").map(Number));
+      const end = points.at(-1);
+      if (command[1] === "C" && start[0] <= localX && localX <= end[0]) {
+        const t = (localX - start[0]) / (end[0] - start[0]);
+        const u = 1 - t;
+        const y = u ** 3 * start[1] + 3 * u ** 2 * t * points[0][1] +
+          3 * u * t ** 2 * points[1][1] + t ** 3 * end[1];
+        return 30 + (y - 30) * scaleFactor();
+      }
+      start = end;
+    }
+    assert.fail("expected a continuous network segment at the viewport edge");
+  };
   const peak = () => {
     // The 100% point has a y coordinate of exactly 2 and the neighboring
     // controls may have the same y; match only cubic segment endpoints.
@@ -530,20 +551,32 @@ async function checkLoadScroll(motionAPI = "modern") {
   vm.runInNewContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), context);
   await flush();
   const pathBefore = get("cpuSpark", "d");
+  const netPathBefore = get("netDownSpark", "d");
   assert.equal(frames.size, 1, "CPU and GPU share a frame loop");
   assert.equal(offset("cpuPlot"), 40.5);
+  assert(scaleFactor() > 1 && scaleFactor() < 4, "scale eases in before the spike's spline enters the viewport");
   frame(500);
   assert.equal(offset("cpuPlot"), 31.5);
   assert.equal(offset("cpuPlot"), offset("gpuPlot"));
+  assert.equal(offset("cpuPlot"), offset("netPlot"));
   assert.equal(get("cpuSpark", "d"), pathBefore, "frames must not regenerate the curve");
+  const enteringY = networkEdgeY(288);
+  assert(enteringY >= 2, `entering network curve crosses the scale ceiling: y=${enteringY}`);
 
+  assert.equal(scaleFactor(), 1, "the interpolated edge must fit even while the peak sample is offscreen");
+  assert.equal(netPeak(), "2.5 KB/s");
   frame(1000);
+  assert.equal(scaleFactor(), 1);
   reject = true;
   tick();
   await flush();
   frame(1500);
+  assert.equal(scaleFactor(), 1);
+  assert.equal(get("netDownSpark", "d"), netPathBefore, "scale animation must not rebuild network path data");
   assert.equal(offset("cpuPlot"), 13.5, "a missed poll must not stop the delayed animation");
   frame(2000);
+  assert.equal(scaleFactor(), 1);
+  assert.equal(netPeak(), "10.0 KB/s", "peak reflects the visible window");
   const peakBefore = peak();
   reject = false;
   at += 2000;
@@ -555,14 +588,17 @@ async function checkLoadScroll(motionAPI = "modern") {
   frame(2250);
   assert.equal(peak(), peakBefore - 4.5);
   frame(4500);
+  assert.equal(offset("netPlot"), 0);
   assert.equal(offset("cpuPlot"), 0, "the path must stop at the last sample on data loss");
   assert.equal(frames.size, 0);
 
   visibility("hidden");
   assert.equal(tick, null);
   const hiddenRequests = stateRequests;
+  const hiddenTransform = get("netPlot", "transform");
   frame(6000);
   assert.equal(stateRequests, hiddenRequests);
+  assert.equal(get("netPlot", "transform"), hiddenTransform);
   visibility("visible");
   await flush();
   assert.equal(stateRequests, hiddenRequests + 1);
@@ -580,17 +616,22 @@ async function checkLoadScroll(motionAPI = "modern") {
   assert.equal(peak(), 94.5, "the pre-sleep peak still lies inside the viewport");
   assert.match(get("cpuSpark", "d"), /108\.0,21\.2M288\.0,17\.6/, "CPU must not connect samples across sleep");
   assert.match(get("gpuSpark", "d"), /108\.0,23\.6M288\.0,23\.6/, "GPU must leave the same gap");
+  assert.match(get("netDownSpark", "d"), /108\.0,23\.00000000M288\.0,23\.00000000/, "network must leave the same gap");
+  assert.equal(netPeak(), "10.0 KB/s", "keep the visible pre-sleep peak");
   assert(!get("cpuArea", "d").includes("L288.0,"), "the pre-sleep area must end before the gap");
   frame(12000);
   at += 1000;
   tick();
   await flush();
   assert.equal((get("cpuArea", "d").match(/Z/g) || []).length, 2, "areas must close independently across sleep");
+  assert.equal((get("netDownArea", "d").match(/Z/g) || []).length, 2, "network areas must close independently across sleep");
+  assert.equal(elements.get("netUp").textContent, "8.0 KB/s", "latest numeric rate does not use the chart delay");
 
   setReducedMotion(true);
   assert.equal(frames.size, 0);
   assert.equal(offset("cpuPlot"), 0);
   assert.equal(offset("gpuPlot"), 0);
+  assert.equal(offset("netPlot"), 0);
   assert.equal((get("cpuSpark", "d").match(/M/g) || []).length, 2, "reduced motion must also keep the gap");
   const reducedPath = get("cpuSpark", "d");
   frame(12500);
@@ -611,6 +652,27 @@ async function checkLoadScroll(motionAPI = "modern") {
   setReducedMotion(true);
   setReducedMotion(false);
   assert.equal(frames.size, 0, "preference changes must not animate a hidden panel");
+
+  // Rebase just before the pre-sleep peak exits, with the post-sleep peak in view.
+  at = 117000;
+  visibility("visible");
+  await flush();
+  assert.equal(netPeak(), "10.0 KB/s");
+  assert.equal(scaleFactor(), 1);
+  frame(13500);
+  assert.equal(netPeak(), "8.0 KB/s");
+  const leavingY = networkEdgeY(0);
+  assert(leavingY >= 2, `leaving network curve crosses the scale ceiling: y=${leavingY}`);
+  assert.equal(scaleFactor(), 1, "the leaving spline still needs its peak scale");
+  frame(14350);
+  assert(scaleFactor() > 1 && scaleFactor() < 1.25, "scale eases out after the spike's spline leaves the viewport");
+  setReducedMotion(true);
+  assert.equal(offset("netPlot"), 0);
+  assert.equal(scaleFactor(), 1.25, "reduced motion snaps to the latest window scale");
+  assert.equal(frames.size, 0);
+  setReducedMotion(false);
+  frame(16300);
+  assert.equal(scaleFactor(), 1.25);
 }
 
 async function checkMemoryDetail(benchmark = false) {

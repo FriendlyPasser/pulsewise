@@ -112,7 +112,7 @@ func (s *Sampler) sample() {
 	}, HistoryLen)
 	snap.Network.History = push(s.snap.Network.History, NetPoint{
 		Down: snap.Network.Down, Up: snap.Network.Up,
-	}, HistoryLen)
+	}, loadHistoryLen)
 	s.snap = snap
 	for ch := range s.subs {
 		// All channel writes and closes happen under mu. If the consumer read

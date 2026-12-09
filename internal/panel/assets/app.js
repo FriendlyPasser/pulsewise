@@ -70,10 +70,10 @@
 
   // Fritsch–Butland monotone cubic Hermite spline: keeps horizontal crests at
   // peaks/troughs and prevents overshoot above peaks or below the baseline.
-  function smoothLine(pts) {
+  function smoothLine(pts, precision = 1) {
     var n = pts.length;
     if (!n) return "";
-    if (n === 1) return "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(1);
+    if (n === 1) return "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(precision);
     var d = [], i;
     for (i = 0; i < n - 1; i++) {
       var dx = pts[i + 1][0] - pts[i][0];
@@ -85,13 +85,13 @@
     for (i = 1; i < n - 1; i++) {
       m[i] = d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
     }
-    var path = "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(1);
+    var path = "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(precision);
     for (i = 0; i < n - 1; i++) {
       var x0 = pts[i][0], y0 = pts[i][1], x1 = pts[i + 1][0], y1 = pts[i + 1][1];
       var dx3 = (x1 - x0) / 3;
-      path += "C" + (x0 + dx3).toFixed(1) + "," + (y0 + m[i] * dx3).toFixed(1) +
-        " " + (x1 - dx3).toFixed(1) + "," + (y1 - m[i + 1] * dx3).toFixed(1) +
-        " " + x1.toFixed(1) + "," + y1.toFixed(1);
+      path += "C" + (x0 + dx3).toFixed(1) + "," + (y0 + m[i] * dx3).toFixed(precision) +
+        " " + (x1 - dx3).toFixed(1) + "," + (y1 - m[i + 1] * dx3).toFixed(precision) +
+        " " + x1.toFixed(1) + "," + y1.toFixed(precision);
     }
     return path;
   }
@@ -101,34 +101,6 @@
     return linePath +
       "L" + pts[pts.length - 1][0].toFixed(1) + "," + baseY.toFixed(1) +
       "L" + pts[0][0].toFixed(1) + "," + baseY.toFixed(1) + "Z";
-  }
-
-  function renderNetwork(net) {
-    net = net || {};
-    var hist = Array.isArray(net.history) ? net.history : [];
-    $("netDown").textContent = rate(net.down);
-    $("netUp").textContent = rate(net.up);
-
-    var n = 17, step = 288 / (n - 1);
-    var slice = hist.slice(-n);
-    var win = Array(Math.max(0, n - slice.length)).fill({ down: 0, up: 0 }).concat(slice);
-
-    var peak = win.reduce(function (m, p) {
-      return Math.max(m, p.down || 0, p.up || 0);
-    }, 0);
-    $("netPeak").textContent = rate(peak);
-
-    var scale = Math.max(peak, 1000);
-    var plot = function (lineEl, areaEl, key) {
-      var pts = win.map(function (pt, idx) {
-        return [idx * step, 30 - Math.max(0, Math.min(1, (pt[key] || 0) / scale)) * 28];
-      });
-      var d = smoothLine(pts);
-      lineEl.setAttribute("d", d);
-      areaEl.setAttribute("d", smoothArea(d, pts, 30));
-    };
-    plot($("netDownSpark"), $("netDownArea"), "down");
-    plot($("netUpSpark"), $("netUpArea"), "up");
   }
 
   function renderDisk(d) {
@@ -155,10 +127,18 @@
   var sparkWindow = 16000;
   var sparkDelay = 2250;
   var sparkResetGap = 4000;
+  var netScaleEase = 600;
+  var netScaleMin = 1000;
   var pixelsPerMs = sparkWidth / sparkWindow;
-  var sparkPlots = ["cpu", "gpu"].map(function (id) {
-    return { group: $(id + "Plot"), line: $(id + "Spark"), area: $(id + "Area") };
-  });
+  function sparkPlot(id) {
+    return { line: $(id + "Spark"), area: $(id + "Area") };
+  }
+  var sparkPlots = ["cpu", "gpu"].map(sparkPlot);
+  var netPlots = ["netDown", "netUp"].map(sparkPlot);
+  var scrollGroups = ["cpuPlot", "gpuPlot"].map($);
+  var netPlot = $("netPlot");
+  var netGraph = null;
+  var netScaleFactor, netVisiblePeak;
   var reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   var nativeReducedMotion;
   var sparkState = null;
@@ -166,20 +146,24 @@
   var sparkFrame = null;
   var lastSparkFrame = 0;
 
-  function spark(plot, history, xs, breaks = []) {
-    var pts = xs.map(function (x, i) {
-      return [x, 26 - Math.max(0, Math.min(100, history[i])) * 0.24];
-    });
+  function drawSpark(plot, pts, breaks, base, precision) {
     var line = "", area = "", start = 0;
     breaks.concat(pts.length).forEach(function (end) {
       var segment = pts.slice(start, end);
-      var d = smoothLine(segment);
+      var d = smoothLine(segment, precision);
       line += segment.length === 1 ? d + "L" + d.slice(1) : d;
-      area += smoothArea(d, segment, 26);
+      area += smoothArea(d, segment, base);
       start = end;
     });
     plot.line.setAttribute("d", line);
     plot.area.setAttribute("d", area);
+  }
+
+  function spark(plot, history, xs, breaks = []) {
+    var pts = xs.map(function (x, i) {
+      return [x, 26 - Math.max(0, Math.min(100, history[i])) * 0.24];
+    });
+    drawSpark(plot, pts, breaks, 26);
   }
 
   function sampleSpark(plot, history) {
@@ -190,7 +174,67 @@
 
   function moveSparks(offset) {
     var transform = "translate(" + offset.toFixed(3) + " 0)";
-    sparkPlots.forEach(function (plot) { plot.group.setAttribute("transform", transform); });
+    scrollGroups.forEach(function (group) { group.setAttribute("transform", transform); });
+    if (netGraph) netPlot.setAttribute("transform", transform);
+  }
+
+  function drawNetwork(history, xs, breaks, times) {
+    var peaks = history.map(function (p) { return Math.max(0, p.down || 0, p.up || 0); });
+    var reference = peaks.reduce(function (m, p) { return Math.max(m, p); }, netScaleMin);
+    netPlots.forEach(function (plot, i) {
+      var key = i === 0 ? "down" : "up";
+      var pts = xs.map(function (x, j) {
+        return [x, 30 - 28 * (Math.max(0, history[j][key] || 0) / reference)];
+      });
+      drawSpark(plot, pts, breaks, 30, times ? 8 : 1);
+    });
+    if (times) {
+      var edges = times.map(function (at, i) {
+        return {
+          start: i > 0 && !breaks.includes(i) ? times[i - 1] : at,
+          end: i + 1 < times.length && !breaks.includes(i + 1) ? times[i + 1] : at
+        };
+      });
+      netGraph = { times: times, peaks: peaks, reference: reference, edges: edges };
+    } else {
+      netGraph = null;
+    }
+    if (!times) setNetworkScale(1, Math.max.apply(null, peaks));
+  }
+
+  function sampleNetwork(history) {
+    var n = 17, step = sparkWidth / (n - 1);
+    var slice = history.slice(-n);
+    var win = Array(n - slice.length).fill({ down: 0, up: 0 }).concat(slice);
+    drawNetwork(win, Array.from({ length: n }, function (_, i) { return i * step; }), [], null);
+    netPlot.setAttribute("transform", "translate(0.000 0)");
+  }
+
+  function setNetworkScale(factor, peak) {
+    if (factor !== netScaleFactor) {
+      $("netScale").setAttribute("transform", "translate(0 30) scale(1 " + factor + ") translate(0 -30)");
+      netScaleFactor = factor;
+    }
+    if (peak !== netVisiblePeak) {
+      $("netPeak").textContent = rate(peak);
+      netVisiblePeak = peak;
+    }
+  }
+
+  function scaleNetwork(right, animate) {
+    if (!netGraph) return;
+    var left = right - sparkWindow, scale = netScaleMin, peak = 0;
+    for (var i = 0; i < netGraph.times.length; i++) {
+      var at = netGraph.times[i], value = netGraph.peaks[i];
+      if (left <= at && at <= right) peak = Math.max(peak, value);
+      var edge = netGraph.edges[i];
+      var distance = Math.max(left - edge.end, edge.start - right, 0);
+      if (distance && (!animate || distance >= netScaleEase)) continue;
+      // Keep the peak's scale while either of its spline segments is visible.
+      var t = 1 - distance / netScaleEase;
+      scale = Math.max(scale, netScaleMin + (value - netScaleMin) * t * t * (3 - 2 * t));
+    }
+    setNetworkScale(netGraph.reference / scale, peak);
   }
 
   function stopSpark() {
@@ -206,6 +250,7 @@
   function scrollSparks(now) {
     var right = Math.min(sparkTime(now), sparkState.at);
     moveSparks((sparkState.at - right) * pixelsPerMs);
+    scaleNetwork(right, true);
     lastSparkFrame = now;
     if (right < sparkState.at && sparkFrame === null) {
       sparkFrame = requestAnimationFrame(function (frameTime) {
@@ -221,6 +266,8 @@
 
   function renderSparks(s, force) {
     var histories = [s.cpu.history || [], s.gpu.history || []];
+    var net = s.network || {};
+    var network = Array.isArray(net.history) ? net.history : [];
     var times = s.loadHistoryAt;
     var previous = sparkState;
     sparkState = s;
@@ -231,6 +278,7 @@
       stopSpark();
       moveSparks(0);
       sparkPlots.forEach(function (plot, i) { sampleSpark(plot, histories[i]); });
+      sampleNetwork(network);
       return;
     }
 
@@ -252,14 +300,23 @@
 
     var first = times.length - 1;
     while (first > 0 && times[first] > times[first - 1]) first--;
-    var xs = times.slice(first).map(function (at) { return sparkWidth + (at - s.at) * pixelsPerMs; });
+    var sampleTimes = times.slice(first);
+    var xs = sampleTimes.map(function (at) { return sparkWidth + (at - s.at) * pixelsPerMs; });
+    var breaks = [];
+    for (var i = 1; i < sampleTimes.length; i++) {
+      if (sampleTimes[i] - sampleTimes[i - 1] > sparkResetGap) breaks.push(i);
+    }
+    if (network.length === times.length) {
+      drawNetwork(network.slice(first), xs, breaks, sampleTimes);
+    } else {
+      sampleNetwork(network);
+    }
     var delay = animate ? sparkDelay : 0;
     var left = sparkWidth - (sparkWindow + delay) * pixelsPerMs;
     var pad = xs[0] > left;
-    if (pad) xs.unshift(left);
-    var breaks = [];
-    for (var i = first + 1; i < times.length; i++) {
-      if (times[i] - times[i - 1] > sparkResetGap) breaks.push(i - first + (pad ? 1 : 0));
+    if (pad) {
+      xs.unshift(left);
+      breaks = breaks.map(function (i) { return i + 1; });
     }
     sparkPlots.forEach(function (plot, i) {
       var values = histories[i].slice(first);
@@ -270,6 +327,7 @@
       scrollSparks(now);
     } else {
       moveSparks(delay * pixelsPerMs);
+      scaleNetwork(s.at - delay, animate);
     }
   }
 
@@ -353,7 +411,9 @@
     $("memSwap").textContent = size(m.swap);
 
     renderDisk(s.disk);
-    renderNetwork(s.network);
+    var net = s.network || {};
+    $("netDown").textContent = rate(net.down);
+    $("netUp").textContent = rate(net.up);
     fit();
   }
 
