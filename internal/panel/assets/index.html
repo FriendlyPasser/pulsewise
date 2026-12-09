@@ -43,8 +43,10 @@
             <stop offset="100%" class="grad-bottom"/>
           </linearGradient>
         </defs>
-        <path class="area-fill" id="cpuArea" fill="url(#cpuGrad)"/>
-        <path class="line" id="cpuSpark"/>
+        <g id="cpuPlot">
+          <path class="area-fill" id="cpuArea" fill="url(#cpuGrad)"/>
+          <path class="line" id="cpuSpark"/>
+        </g>
       </svg>
       <div class="chips wrap">
         <span class="chip"><span class="k">{{.CPUUser}}</span> <span id="cpuUser">–</span></span>
@@ -64,8 +66,10 @@
             <stop offset="100%" class="grad-bottom"/>
           </linearGradient>
         </defs>
-        <path class="area-fill" id="gpuArea" fill="url(#gpuGrad)"/>
-        <path class="line" id="gpuSpark"/>
+        <g id="gpuPlot">
+          <path class="area-fill" id="gpuArea" fill="url(#gpuGrad)"/>
+          <path class="line" id="gpuSpark"/>
+        </g>
       </svg>
       <div class="chips">
         <span class="chip"><span class="k">{{.GPUModel}}</span> <span id="gpuModel">–</span></span>

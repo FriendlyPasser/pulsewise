@@ -185,6 +185,8 @@ func Run() error {
 	})
 
 	h.panel = h.app.Window.NewWithOptions(panelOptions())
+	unwatchMotion := watchReducedMotion(h.panel)
+	defer unwatchMotion()
 
 	tray := h.app.SystemTray.New()
 	// After startup, selection and rendering are owned by the native UI thread.
@@ -281,6 +283,7 @@ func panelOptions() application.WebviewWindowOptions {
 		Name:            "panel",
 		Title:           "Pulsewise",
 		URL:             "/",
+		JS:              "window._wails.invoke('wails:runtime:ready')",
 		Width:           panelWidth,
 		Height:          440,
 		Hidden:          true,

@@ -104,6 +104,8 @@ async function checkOverviewPanel() {
   let updateChecks = 0;
 
   const context = {
+    matchMedia() { return { matches: false, addEventListener() {} }; },
+    window: { addEventListener() {} },
     document: {
       documentElement: { lang: "zh-CN" },
       visibilityState: "visible",
@@ -430,6 +432,185 @@ async function checkOverviewPanel() {
   assert.equal(timers.size, 1, "a repeated visible event must not stack timers");
   runSeconds(2);
   assert.equal(stateFetches, hiddenFetches + 3);
+}
+
+async function checkLoadScroll(motionAPI = "modern") {
+  const elements = collectElements("index.html");
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const frames = new Map();
+  let now = 0;
+  let at = 100000;
+  let beforeSleep;
+  let wokeAt;
+  let id = 0;
+  let tick;
+  let reject = false;
+  let mediaChange;
+  let stateRequests = 0;
+  const media = { matches: false };
+  if (motionAPI === "legacy") {
+    media.addListener = fn => { mediaChange = fn; };
+  } else {
+    media.addEventListener = (event, fn) => {
+      assert.equal(event, "change");
+      mediaChange = fn;
+    };
+  }
+  const setReducedMotion = matches => {
+    if (motionAPI === "native") {
+      winListeners.get("pulsewise:reduced-motion")({ detail: matches });
+    } else {
+      media.matches = matches;
+      mediaChange(media);
+    }
+  };
+  const document = {
+    visibilityState: "visible",
+    body: { getBoundingClientRect() { return { height: 600 }; } },
+    getElementById(id) { return elements.get(id); },
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+  };
+  const snapshot = () => {
+    const times = [];
+    const cpu = [], gpu = [];
+    for (let t = 80000; t <= at; t += 1000) {
+      if (t > beforeSleep && t < wokeAt) continue;
+      times.push(t);
+      cpu.push(t === 99000 ? 100 : t >= wokeAt ? 35 : 20);
+      gpu.push(t === 99000 ? 50 : 10);
+    }
+    return {
+      at,
+      loadHistoryAt: times.slice(-21),
+      cpu: { usage: at === 100000 ? 20 : 35, history: cpu.slice(-21) },
+      gpu: { usage: 10, history: gpu.slice(-21) },
+      memory: {},
+      disk: {},
+    };
+  };
+  const context = {
+    document,
+    window: { addEventListener(type, fn) { winListeners.set(type, fn); } },
+    matchMedia(query) { assert.equal(query, "(prefers-reduced-motion: reduce)"); return media; },
+    performance: { now: () => now },
+    requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    setInterval(fn) { tick = fn; return ++id; },
+    clearInterval() { tick = null; },
+    fetch(url) {
+      if (url === "/api/state") {
+        stateRequests++;
+        if (reject) return Promise.reject(new Error("missed poll"));
+      }
+      return Promise.resolve({ json: () => Promise.resolve(url === "/api/state" ? snapshot() : { state: "off" }) });
+    },
+  };
+  const frame = time => {
+    now = time;
+    const work = [...frames.values()];
+    frames.clear();
+    for (const fn of work) fn(now);
+  };
+  const get = (id, key) => elements.get(id).getAttribute(key);
+  const offset = id => Number(get(id, "transform").match(/translate\(([-.\d]+)/)[1]);
+  const peak = () => {
+    // The 100% point has a y coordinate of exactly 2 and the neighboring
+    // controls may have the same y; match only cubic segment endpoints.
+    const d = get("cpuSpark", "d");
+    const match = d.match(/C[^ ]+ [^ ]+ ([-.\d]+),2\.0(?=C|$)/);
+    assert(match, d);
+    return Number(match[1]) + offset("cpuPlot");
+  };
+  const visibility = state => {
+    document.visibilityState = state;
+    docListeners.get("visibilitychange")();
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), context);
+  await flush();
+  const pathBefore = get("cpuSpark", "d");
+  assert.equal(frames.size, 1, "CPU and GPU share a frame loop");
+  assert.equal(offset("cpuPlot"), 40.5);
+  frame(500);
+  assert.equal(offset("cpuPlot"), 31.5);
+  assert.equal(offset("cpuPlot"), offset("gpuPlot"));
+  assert.equal(get("cpuSpark", "d"), pathBefore, "frames must not regenerate the curve");
+
+  frame(1000);
+  reject = true;
+  tick();
+  await flush();
+  frame(1500);
+  assert.equal(offset("cpuPlot"), 13.5, "a missed poll must not stop the delayed animation");
+  frame(2000);
+  const peakBefore = peak();
+  reject = false;
+  at += 2000;
+  tick();
+  await flush();
+  assert.equal(elements.get("cpuValue").textContent, "35%", "the number does not use the chart delay");
+  assert.equal(peak(), peakBefore, "redrawing the history must preserve onscreen peak position");
+  assert.notEqual(get("cpuSpark", "d"), pathBefore);
+  frame(2250);
+  assert.equal(peak(), peakBefore - 4.5);
+  frame(4500);
+  assert.equal(offset("cpuPlot"), 0, "the path must stop at the last sample on data loss");
+  assert.equal(frames.size, 0);
+
+  visibility("hidden");
+  assert.equal(tick, null);
+  const hiddenRequests = stateRequests;
+  frame(6000);
+  assert.equal(stateRequests, hiddenRequests);
+  visibility("visible");
+  await flush();
+  assert.equal(stateRequests, hiddenRequests + 1);
+  assert.equal(offset("cpuPlot"), 40.5, "show must rebase even if the snapshot has not changed");
+  assert.equal(frames.size, 1);
+  frame(11000);
+  assert.equal(frames.size, 0, "a suspended frame must wait for a fresh snapshot");
+  beforeSleep = at;
+  at += 10000;
+  wokeAt = at;
+  tick();
+  await flush();
+  assert.equal(offset("cpuPlot"), 40.5);
+  assert.equal(frames.size, 1);
+  assert.equal(peak(), 94.5, "the pre-sleep peak still lies inside the viewport");
+  assert.match(get("cpuSpark", "d"), /108\.0,21\.2M288\.0,17\.6/, "CPU must not connect samples across sleep");
+  assert.match(get("gpuSpark", "d"), /108\.0,23\.6M288\.0,23\.6/, "GPU must leave the same gap");
+  assert(!get("cpuArea", "d").includes("L288.0,"), "the pre-sleep area must end before the gap");
+  frame(12000);
+  at += 1000;
+  tick();
+  await flush();
+  assert.equal((get("cpuArea", "d").match(/Z/g) || []).length, 2, "areas must close independently across sleep");
+
+  setReducedMotion(true);
+  assert.equal(frames.size, 0);
+  assert.equal(offset("cpuPlot"), 0);
+  assert.equal(offset("gpuPlot"), 0);
+  assert.equal((get("cpuSpark", "d").match(/M/g) || []).length, 2, "reduced motion must also keep the gap");
+  const reducedPath = get("cpuSpark", "d");
+  frame(12500);
+  assert.equal(get("cpuSpark", "d"), reducedPath, "reduced motion must hold between samples");
+  at += 1000;
+  tick();
+  await flush();
+  assert.equal(frames.size, 0, "reduced motion must not schedule frames on polls");
+  assert.notEqual(get("cpuSpark", "d"), reducedPath, "reduced motion must still draw each new sample");
+  if (motionAPI === "native") media.matches = true;
+  setReducedMotion(false);
+  assert.equal(frames.size, 1);
+  assert.equal(offset("cpuPlot"), 40.5);
+  frame(13000);
+  assert.equal(offset("cpuPlot"), 31.5, "turning reduced motion off must restore scrolling");
+  visibility("hidden");
+  assert.equal(frames.size, 0, "hiding must actively cancel the scheduled frame");
+  setReducedMotion(true);
+  setReducedMotion(false);
+  assert.equal(frames.size, 0, "preference changes must not animate a hidden panel");
 }
 
 async function checkMemoryDetail(benchmark = false) {
@@ -1015,6 +1196,9 @@ async function checkDiskDetail() {
 
 async function check() {
   await checkOverviewPanel();
+  await checkLoadScroll();
+  await checkLoadScroll("legacy");
+  await checkLoadScroll("native");
   await checkMemoryDetail();
   await checkDiskDetail();
   console.log("Panel check passed: disk capacity, warnings, unavailable readings, recovery, resize, i18n, memory details, and disk details.");

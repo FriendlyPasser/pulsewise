@@ -151,18 +151,143 @@
     }
   }
 
-  // the design's sparkline: 288×28, its points spaced evenly, a level of
-  // 100% near the top and 0% near the foot
-  function spark(lineEl, areaEl, history) {
-    var n = 17, step = 288 / (n - 1);
-    var pad = Array(Math.max(0, n - history.length)).fill(history[0] || 0);
-    var pts = pad.concat(history.slice(-n)).map(function (v, i) {
-      return [i * step, 26 - Math.max(0, Math.min(100, v)) * 0.24];
+  var sparkWidth = 288;
+  var sparkWindow = 16000;
+  var sparkDelay = 2250;
+  var sparkResetGap = 4000;
+  var pixelsPerMs = sparkWidth / sparkWindow;
+  var sparkPlots = ["cpu", "gpu"].map(function (id) {
+    return { group: $(id + "Plot"), line: $(id + "Spark"), area: $(id + "Area") };
+  });
+  var reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  var nativeReducedMotion;
+  var sparkState = null;
+  var sparkClock = null;
+  var sparkFrame = null;
+  var lastSparkFrame = 0;
+
+  function spark(plot, history, xs, breaks = []) {
+    var pts = xs.map(function (x, i) {
+      return [x, 26 - Math.max(0, Math.min(100, history[i])) * 0.24];
     });
-    var d = smoothLine(pts);
-    lineEl.setAttribute("d", d);
-    areaEl.setAttribute("d", smoothArea(d, pts, 26));
+    var line = "", area = "", start = 0;
+    breaks.concat(pts.length).forEach(function (end) {
+      var segment = pts.slice(start, end);
+      var d = smoothLine(segment);
+      line += segment.length === 1 ? d + "L" + d.slice(1) : d;
+      area += smoothArea(d, segment, 26);
+      start = end;
+    });
+    plot.line.setAttribute("d", line);
+    plot.area.setAttribute("d", area);
   }
+
+  function sampleSpark(plot, history) {
+    var n = 17, step = sparkWidth / (n - 1);
+    var pad = Array(Math.max(0, n - history.length)).fill(history[0] || 0);
+    spark(plot, pad.concat(history.slice(-n)), Array.from({ length: n }, function (_, i) { return i * step; }));
+  }
+
+  function moveSparks(offset) {
+    var transform = "translate(" + offset.toFixed(3) + " 0)";
+    sparkPlots.forEach(function (plot) { plot.group.setAttribute("transform", transform); });
+  }
+
+  function stopSpark() {
+    if (sparkFrame !== null) cancelAnimationFrame(sparkFrame);
+    sparkFrame = null;
+    sparkClock = null;
+  }
+
+  function sparkTime(now) {
+    return sparkClock.at + Math.max(0, now - sparkClock.now);
+  }
+
+  function scrollSparks(now) {
+    var right = Math.min(sparkTime(now), sparkState.at);
+    moveSparks((sparkState.at - right) * pixelsPerMs);
+    lastSparkFrame = now;
+    if (right < sparkState.at && sparkFrame === null) {
+      sparkFrame = requestAnimationFrame(function (frameTime) {
+        sparkFrame = null;
+        if (document.visibilityState === "hidden" || frameTime - lastSparkFrame > sparkResetGap) {
+          stopSpark();
+          return;
+        }
+        scrollSparks(frameTime);
+      });
+    }
+  }
+
+  function renderSparks(s, force) {
+    var histories = [s.cpu.history || [], s.gpu.history || []];
+    var times = s.loadHistoryAt;
+    var previous = sparkState;
+    sparkState = s;
+    if (!force && previous && previous.at === s.at && s.at > 0) return;
+
+    if (!Array.isArray(times) || !times.length ||
+        times[times.length - 1] !== s.at || histories.some(function (h) { return h.length !== times.length; })) {
+      stopSpark();
+      moveSparks(0);
+      sparkPlots.forEach(function (plot, i) { sampleSpark(plot, histories[i]); });
+      return;
+    }
+
+    var now = performance.now();
+    var visible = document.visibilityState !== "hidden";
+    var animate = !(nativeReducedMotion ?? reducedMotion.matches);
+    if (!visible || !animate) stopSpark();
+    var gap = previous ? s.at - previous.at : 0;
+    if (visible && animate) {
+      if (!sparkClock || gap < 0 || gap > sparkResetGap ||
+          Math.abs(s.at - sparkDelay - sparkTime(now)) > sparkResetGap) {
+        sparkClock = { at: s.at - sparkDelay, now: now };
+      } else if (sparkTime(now) > previous.at) {
+        // If a delivery arrived after the curve ran out of samples, resume
+        // from the held position instead of skipping over the unseen interval.
+        sparkClock = { at: previous.at, now: now };
+      }
+    }
+
+    var first = times.length - 1;
+    while (first > 0 && times[first] > times[first - 1]) first--;
+    var xs = times.slice(first).map(function (at) { return sparkWidth + (at - s.at) * pixelsPerMs; });
+    var delay = animate ? sparkDelay : 0;
+    var left = sparkWidth - (sparkWindow + delay) * pixelsPerMs;
+    var pad = xs[0] > left;
+    if (pad) xs.unshift(left);
+    var breaks = [];
+    for (var i = first + 1; i < times.length; i++) {
+      if (times[i] - times[i - 1] > sparkResetGap) breaks.push(i - first + (pad ? 1 : 0));
+    }
+    sparkPlots.forEach(function (plot, i) {
+      var values = histories[i].slice(first);
+      if (pad) values.unshift(values[0]);
+      spark(plot, values, xs, breaks);
+    });
+    if (visible && animate) {
+      scrollSparks(now);
+    } else {
+      moveSparks(delay * pixelsPerMs);
+    }
+  }
+
+  function motionChanged() {
+    stopSpark();
+    if (sparkState) renderSparks(sparkState, true);
+  }
+  if (typeof reducedMotion.addEventListener === "function") {
+    reducedMotion.addEventListener("change", motionChanged);
+  } else if (typeof reducedMotion.addListener === "function") {
+    reducedMotion.addListener(motionChanged);
+  }
+  window.addEventListener("pulsewise:reduced-motion", function (event) {
+    if (nativeReducedMotion === event.detail) return;
+    var previous = nativeReducedMotion ?? reducedMotion.matches;
+    nativeReducedMotion = event.detail;
+    if (previous !== nativeReducedMotion) motionChanged();
+  });
 
   // memory's stacked area, 288×40 with 0 at the foot and the total at the
   // top. One more point than fits is drawn, the newest past the right
@@ -213,12 +338,11 @@
     $("cpuValue").textContent = pct(c.usage);
     $("cpuUser").textContent = pct(c.user);
     $("cpuSys").textContent = pct(c.system);
-    spark($("cpuSpark"), $("cpuArea"), c.history || []);
 
     $("gpuValue").textContent = g.usage < 0 ? "–" : pct(g.usage);
     $("gpuModel").textContent = g.model || "–";
     $("gpuCores").textContent = g.cores > 0 ? String(g.cores) : "–";
-    spark($("gpuSpark"), $("gpuArea"), g.history || []);
+    renderSparks(s, false);
 
     $("memUsed").textContent = (m.used / GB).toFixed(1);
     $("memTotal").textContent = String(Math.round(m.total / GB));
@@ -249,14 +373,23 @@
     }).catch(function () {});
   }
 
+  var pollGeneration = 0, requested = 0, rendered = 0;
   function tick() {
+    var generation = pollGeneration;
+    var request = ++requested;
     fetch("/api/state", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(render)
+      .then(function (s) {
+        if (generation !== pollGeneration || request <= rendered) return;
+        rendered = request;
+        render(s);
+      })
       .catch(function () {});
     fetch("/api/update", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(renderUpdate)
+      .then(function (u) {
+        if (generation === pollGeneration) renderUpdate(u);
+      })
       .catch(function () {});
   }
 
@@ -361,15 +494,23 @@
     timer = setInterval(tick, 1000);
   }
   function stop() {
+    pollGeneration++;
+    stopSpark();
     if (timer === null) return;
     clearInterval(timer);
     timer = null;
   }
-  document.addEventListener("visibilitychange", function () {
+  function resume() {
     if (document.visibilityState === "hidden") return stop();
-    if (timer === null) tick();
+    if (timer === null) {
+      sparkState = null;
+      tick();
+    }
     start();
-  });
+  }
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", resume);
   // one draw even while hidden, so the window is fitted before it first shows
   tick();
   start();

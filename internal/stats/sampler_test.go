@@ -36,16 +36,21 @@ func TestHistoryRetainsNewestSamples(t *testing.T) {
 		s.sample()
 	}
 	snap := s.Latest()
-	if len(snap.CPU.History) != HistoryLen || len(snap.GPU.History) != HistoryLen || len(snap.Memory.History) != HistoryLen || len(snap.Network.History) != HistoryLen {
+	if len(snap.CPU.History) != loadHistoryLen || len(snap.GPU.History) != loadHistoryLen || len(snap.Memory.History) != HistoryLen || len(snap.Network.History) != HistoryLen {
 		t.Fatalf("history lengths = %d, %d, %d, %d", len(snap.CPU.History), len(snap.GPU.History), len(snap.Memory.History), len(snap.Network.History))
+	}
+	if len(snap.LoadHistoryAt) != loadHistoryLen || snap.LoadHistoryAt[loadHistoryLen-1] != snap.At || snap.LoadHistoryAt[0] <= 0 {
+		t.Fatalf("history times = %v, snapshot time = %d", snap.LoadHistoryAt, snap.At)
+	}
+	for i, usage := range snap.CPU.History {
+		if want := float64(i + 2); usage != want || snap.GPU.History[i] != 0 {
+			t.Fatalf("load sample %d: CPU %v, GPU %v", i, usage, snap.GPU.History[i])
+		}
 	}
 	for i := range HistoryLen {
 		want := float64(i + 6)
-		if snap.CPU.History[i] != want || snap.Memory.History[i].App != uint64(want) || snap.Network.History[i].Down != want*10 || snap.Network.History[i].Up != want*5 {
-			t.Fatalf("point %d: CPU %v, memory %+v, network %+v", i, snap.CPU.History[i], snap.Memory.History[i], snap.Network.History[i])
-		}
-		if snap.GPU.History[i] != 0 {
-			t.Fatalf("unavailable GPU history = %v", snap.GPU.History[i])
+		if snap.Memory.History[i].App != uint64(want) || snap.Network.History[i].Down != want*10 || snap.Network.History[i].Up != want*5 {
+			t.Fatalf("point %d: memory %+v, network %+v", i, snap.Memory.History[i], snap.Network.History[i])
 		}
 	}
 	if snap.GPU.Usage != -1 || snap.At == 0 {
@@ -61,10 +66,12 @@ func TestSnapshotsDoNotShareHistory(t *testing.T) {
 	latest := s.Latest()
 	a.CPU.History[0] = 999
 	a.GPU.History[0] = 999
+	a.LoadHistoryAt[0] = 999
 	a.Memory.History[0].App = 999
 	a.Network.History[0].Down = 999
 	latest.CPU.History[0] = 888
 	latest.GPU.History[0] = 888
+	latest.LoadHistoryAt[0] = 888
 	latest.Memory.History[0].App = 888
 	latest.Network.History[0].Down = 888
 	if !reflect.DeepEqual(b, s.Latest()) {
@@ -93,7 +100,7 @@ func TestSlowSubscriberGetsLatestWithoutBlockingSampling(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("an unread subscription blocked sampling")
 	}
-	if snap := <-ch; snap.CPU.Usage != 101 || len(snap.CPU.History) != HistoryLen {
+	if snap := <-ch; snap.CPU.Usage != 101 || len(snap.CPU.History) != loadHistoryLen {
 		t.Fatalf("latest snapshot = %+v", snap)
 	}
 }
