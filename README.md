@@ -42,7 +42,7 @@ The signed and notarized app runs on macOS 13 or later and supports both Apple s
 
 The three bars show CPU, GPU and memory usage, refreshed once a second. Hover over the icon for percentages. To add disk usage or hide a metric, right-click the icon and open **Menu Bar Display**. Pulsewise remembers your selection.
 
-Click the icon to open the full panel, including metrics hidden from the menu bar. The panel shows 16 seconds of CPU and GPU usage in scrolling charts, a breakdown of memory use, used and available space on the startup disk, and live network download and upload throughput. CPU and GPU percentages show the latest readings, even though the charts use a short buffer for smooth scrolling. With Reduce Motion enabled, the charts update once per sample instead. Press Esc to close the panel.
+Click the icon to open the full panel, including metrics hidden from the menu bar. The panel shows 16 seconds of CPU, GPU, and network activity in scrolling charts, a breakdown of memory use, and used and available space on the startup disk. CPU and GPU percentages and download and upload rates show the latest readings, even though the charts use a short buffer for smooth scrolling. With Reduce Motion enabled, the charts update once per sample instead. Press Esc to close the panel.
 
 ## Find what uses memory or disk space
 

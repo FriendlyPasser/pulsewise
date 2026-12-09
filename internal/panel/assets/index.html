@@ -125,10 +125,14 @@
             <stop offset="100%" class="grad-bottom up"/>
           </linearGradient>
         </defs>
-        <path class="area-fill up" id="netUpArea" fill="url(#netUpGrad)"/>
-        <path class="area-fill down" id="netDownArea" fill="url(#netDownGrad)"/>
-        <path class="line up" id="netUpSpark"/>
-        <path class="line down" id="netDownSpark"/>
+        <g id="netPlot">
+          <g id="netScale">
+            <path class="area-fill up" id="netUpArea" fill="url(#netUpGrad)"/>
+            <path class="area-fill down" id="netDownArea" fill="url(#netDownGrad)"/>
+            <path class="line up" id="netUpSpark"/>
+            <path class="line down" id="netDownSpark"/>
+          </g>
+        </g>
       </svg>
       <div class="net-details">
         <span class="net-legend">

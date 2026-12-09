@@ -68,8 +68,7 @@ def check(binary):
             assert first["at"] > 0
             assert first["memory"]["total"] > 0
             assert 0 <= first["cpu"]["usage"] <= 100
-            for key in ("memory", "network"):
-                assert 1 <= len(first[key]["history"]) <= 17
+            assert 1 <= len(first["memory"]["history"]) <= 17
 
             def check_load_history(state):
                 times = state["loadHistoryAt"]
@@ -85,7 +84,7 @@ def check(binary):
                 assert math.isfinite(net["down"]) and net["down"] >= 0
                 assert math.isfinite(net["up"]) and net["up"] >= 0
                 hist = net["history"]
-                assert 1 <= len(hist) <= 17
+                assert len(hist) == len(state["loadHistoryAt"])
                 for pt in hist:
                     assert math.isfinite(pt["down"]) and pt["down"] >= 0
                     assert math.isfinite(pt["up"]) and pt["up"] >= 0

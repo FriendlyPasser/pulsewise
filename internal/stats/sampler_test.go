@@ -36,7 +36,7 @@ func TestHistoryRetainsNewestSamples(t *testing.T) {
 		s.sample()
 	}
 	snap := s.Latest()
-	if len(snap.CPU.History) != loadHistoryLen || len(snap.GPU.History) != loadHistoryLen || len(snap.Memory.History) != HistoryLen || len(snap.Network.History) != HistoryLen {
+	if len(snap.CPU.History) != loadHistoryLen || len(snap.GPU.History) != loadHistoryLen || len(snap.Memory.History) != HistoryLen || len(snap.Network.History) != loadHistoryLen {
 		t.Fatalf("history lengths = %d, %d, %d, %d", len(snap.CPU.History), len(snap.GPU.History), len(snap.Memory.History), len(snap.Network.History))
 	}
 	if len(snap.LoadHistoryAt) != loadHistoryLen || snap.LoadHistoryAt[loadHistoryLen-1] != snap.At || snap.LoadHistoryAt[0] <= 0 {
@@ -46,11 +46,14 @@ func TestHistoryRetainsNewestSamples(t *testing.T) {
 		if want := float64(i + 2); usage != want || snap.GPU.History[i] != 0 {
 			t.Fatalf("load sample %d: CPU %v, GPU %v", i, usage, snap.GPU.History[i])
 		}
+		if point := snap.Network.History[i]; point.Down != usage*10 || point.Up != usage*5 {
+			t.Fatalf("network sample %d does not align with CPU: %+v", i, point)
+		}
 	}
 	for i := range HistoryLen {
 		want := float64(i + 6)
-		if snap.Memory.History[i].App != uint64(want) || snap.Network.History[i].Down != want*10 || snap.Network.History[i].Up != want*5 {
-			t.Fatalf("point %d: memory %+v, network %+v", i, snap.Memory.History[i], snap.Network.History[i])
+		if snap.Memory.History[i].App != uint64(want) {
+			t.Fatalf("point %d: memory %+v", i, snap.Memory.History[i])
 		}
 	}
 	if snap.GPU.Usage != -1 || snap.At == 0 {

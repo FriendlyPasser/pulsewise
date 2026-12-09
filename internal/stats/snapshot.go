@@ -103,7 +103,7 @@ type Snapshot struct {
 	Disk    Disk    `json:"disk"`
 	Network Network `json:"network"`
 	At      int64   `json:"at"`
-	// LoadHistoryAt holds the sample times (Unix milliseconds) shared by CPU and GPU history.
+	// LoadHistoryAt holds the sample times (Unix milliseconds) shared by CPU, GPU and network history.
 	LoadHistoryAt []int64 `json:"loadHistoryAt"`
 }
 
