@@ -165,13 +165,20 @@
   var sparkFrame = null;
   var lastSparkFrame = 0;
 
-  function spark(plot, history, xs) {
+  function spark(plot, history, xs, breaks = []) {
     var pts = xs.map(function (x, i) {
       return [x, 26 - Math.max(0, Math.min(100, history[i])) * 0.24];
     });
-    var d = smoothLine(pts);
-    plot.line.setAttribute("d", d);
-    plot.area.setAttribute("d", smoothArea(d, pts, 26));
+    var line = "", area = "", start = 0;
+    breaks.concat(pts.length).forEach(function (end) {
+      var segment = pts.slice(start, end);
+      var d = smoothLine(segment);
+      line += segment.length === 1 ? d + "L" + d.slice(1) : d;
+      area += smoothArea(d, segment, 26);
+      start = end;
+    });
+    plot.line.setAttribute("d", line);
+    plot.area.setAttribute("d", area);
   }
 
   function sampleSpark(plot, history) {
@@ -218,7 +225,7 @@
     sparkState = s;
     if (!force && previous && previous.at === s.at && s.at > 0) return;
 
-    if (reducedMotion.matches || !Array.isArray(times) || !times.length ||
+    if (!Array.isArray(times) || !times.length ||
         times[times.length - 1] !== s.at || histories.some(function (h) { return h.length !== times.length; })) {
       stopSpark();
       moveSparks(0);
@@ -228,33 +235,40 @@
 
     var now = performance.now();
     var visible = document.visibilityState !== "hidden";
-    if (!visible) stopSpark();
+    var animate = !reducedMotion.matches;
+    if (!visible || !animate) stopSpark();
     var gap = previous ? s.at - previous.at : 0;
-    if (!sparkClock || gap < 0 || gap > sparkResetGap ||
-        Math.abs(s.at - sparkDelay - sparkTime(now)) > sparkResetGap) {
-      sparkClock = { at: s.at - sparkDelay, now: now };
-    } else if (sparkTime(now) > previous.at) {
-      // If a delivery arrived after the curve ran out of samples, resume
-      // from the held position instead of skipping over the unseen interval.
-      sparkClock = { at: previous.at, now: now };
+    if (visible && animate) {
+      if (!sparkClock || gap < 0 || gap > sparkResetGap ||
+          Math.abs(s.at - sparkDelay - sparkTime(now)) > sparkResetGap) {
+        sparkClock = { at: s.at - sparkDelay, now: now };
+      } else if (sparkTime(now) > previous.at) {
+        // If a delivery arrived after the curve ran out of samples, resume
+        // from the held position instead of skipping over the unseen interval.
+        sparkClock = { at: previous.at, now: now };
+      }
     }
 
     var first = times.length - 1;
-    while (first > 0 && times[first] > times[first - 1] && times[first] - times[first - 1] <= sparkResetGap) first--;
+    while (first > 0 && times[first] > times[first - 1]) first--;
     var xs = times.slice(first).map(function (at) { return sparkWidth + (at - s.at) * pixelsPerMs; });
-    var left = sparkWidth - (sparkWindow + sparkDelay) * pixelsPerMs;
+    var delay = animate ? sparkDelay : 0;
+    var left = sparkWidth - (sparkWindow + delay) * pixelsPerMs;
     var pad = xs[0] > left;
     if (pad) xs.unshift(left);
+    var breaks = [];
+    for (var i = first + 1; i < times.length; i++) {
+      if (times[i] - times[i - 1] > sparkResetGap) breaks.push(i - first + (pad ? 1 : 0));
+    }
     sparkPlots.forEach(function (plot, i) {
       var values = histories[i].slice(first);
       if (pad) values.unshift(values[0]);
-      spark(plot, values, xs);
+      spark(plot, values, xs, breaks);
     });
-    if (visible) {
+    if (visible && animate) {
       scrollSparks(now);
     } else {
-      moveSparks(sparkDelay * pixelsPerMs);
-      stopSpark();
+      moveSparks(delay * pixelsPerMs);
     }
   }
 

@@ -440,6 +440,8 @@ async function checkLoadScroll() {
   const frames = new Map();
   let now = 0;
   let at = 100000;
+  let beforeSleep;
+  let wokeAt;
   let id = 0;
   let tick;
   let reject = false;
@@ -456,8 +458,9 @@ async function checkLoadScroll() {
     const times = [];
     const cpu = [], gpu = [];
     for (let t = 80000; t <= at; t += 1000) {
+      if (t > beforeSleep && t < wokeAt) continue;
       times.push(t);
-      cpu.push(t === 99000 ? 100 : 20);
+      cpu.push(t === 99000 ? 100 : t >= wokeAt ? 35 : 20);
       gpu.push(t === 99000 ? 50 : 10);
     }
     return {
@@ -550,16 +553,28 @@ async function checkLoadScroll() {
   assert.equal(frames.size, 1);
   frame(11000);
   assert.equal(frames.size, 0, "a suspended frame must wait for a fresh snapshot");
+  beforeSleep = at;
   at += 10000;
+  wokeAt = at;
   tick();
   await flush();
   assert.equal(offset("cpuPlot"), 40.5);
   assert.equal(frames.size, 1);
+  assert.equal(peak(), 94.5, "the pre-sleep peak still lies inside the viewport");
+  assert.match(get("cpuSpark", "d"), /108\.0,21\.2M288\.0,17\.6/, "CPU must not connect samples across sleep");
+  assert.match(get("gpuSpark", "d"), /108\.0,23\.6M288\.0,23\.6/, "GPU must leave the same gap");
+  assert(!get("cpuArea", "d").includes("L288.0,"), "the pre-sleep area must end before the gap");
+  frame(12000);
+  at += 1000;
+  tick();
+  await flush();
+  assert.equal((get("cpuArea", "d").match(/Z/g) || []).length, 2, "areas must close independently across sleep");
 
   media.matches = true;
   mediaChange();
   assert.equal(frames.size, 0);
   assert.equal(offset("cpuPlot"), 0);
+  assert.equal((get("cpuSpark", "d").match(/M/g) || []).length, 2, "reduced motion must also keep the gap");
   at += 1000;
   tick();
   await flush();
