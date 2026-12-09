@@ -518,6 +518,23 @@ async function checkLoadScroll(motionAPI = "modern") {
   const offset = id => Number(get(id, "transform").match(/translate\(([-.\d]+)/)[1]);
   const scaleFactor = () => Number(get("netScale", "transform").match(/scale\(1 ([^)]+)\)/)[1]);
   const netPeak = () => elements.get("netPeak").textContent;
+  const networkEdgeY = x => {
+    const localX = x - offset("netPlot");
+    let start;
+    for (const command of get("netDownSpark", "d").matchAll(/([MCL])([^MCL]+)/g)) {
+      const points = command[2].trim().split(/ +/).map(point => point.split(",").map(Number));
+      const end = points.at(-1);
+      if (command[1] === "C" && start[0] <= localX && localX <= end[0]) {
+        const t = (localX - start[0]) / (end[0] - start[0]);
+        const u = 1 - t;
+        const y = u ** 3 * start[1] + 3 * u ** 2 * t * points[0][1] +
+          3 * u * t ** 2 * points[1][1] + t ** 3 * end[1];
+        return 30 + (y - 30) * scaleFactor();
+      }
+      start = end;
+    }
+    assert.fail("expected a continuous network segment at the viewport edge");
+  };
   const peak = () => {
     // The 100% point has a y coordinate of exactly 2 and the neighboring
     // controls may have the same y; match only cubic segment endpoints.
@@ -537,16 +554,19 @@ async function checkLoadScroll(motionAPI = "modern") {
   const netPathBefore = get("netDownSpark", "d");
   assert.equal(frames.size, 1, "CPU and GPU share a frame loop");
   assert.equal(offset("cpuPlot"), 40.5);
+  assert(scaleFactor() > 1 && scaleFactor() < 4, "scale eases in before the spike's spline enters the viewport");
   frame(500);
   assert.equal(offset("cpuPlot"), 31.5);
   assert.equal(offset("cpuPlot"), offset("gpuPlot"));
   assert.equal(offset("cpuPlot"), offset("netPlot"));
   assert.equal(get("cpuSpark", "d"), pathBefore, "frames must not regenerate the curve");
+  const enteringY = networkEdgeY(288);
+  assert(enteringY >= 2, `entering network curve crosses the scale ceiling: y=${enteringY}`);
 
-  assert.equal(scaleFactor(), 4, "an offscreen spike should not squash visible rates");
+  assert.equal(scaleFactor(), 1, "the interpolated edge must fit even while the peak sample is offscreen");
   assert.equal(netPeak(), "2.5 KB/s");
   frame(1000);
-  assert(scaleFactor() > 1 && scaleFactor() < 4, "scale eases in before a spike enters the viewport");
+  assert.equal(scaleFactor(), 1);
   reject = true;
   tick();
   await flush();
@@ -639,15 +659,19 @@ async function checkLoadScroll(motionAPI = "modern") {
   await flush();
   assert.equal(netPeak(), "10.0 KB/s");
   assert.equal(scaleFactor(), 1);
-  frame(13350);
+  frame(13500);
   assert.equal(netPeak(), "8.0 KB/s");
-  assert(scaleFactor() > 1 && scaleFactor() < 1.25, "scale eases out after a spike leaves the viewport");
+  const leavingY = networkEdgeY(0);
+  assert(leavingY >= 2, `leaving network curve crosses the scale ceiling: y=${leavingY}`);
+  assert.equal(scaleFactor(), 1, "the leaving spline still needs its peak scale");
+  frame(14350);
+  assert(scaleFactor() > 1 && scaleFactor() < 1.25, "scale eases out after the spike's spline leaves the viewport");
   setReducedMotion(true);
   assert.equal(offset("netPlot"), 0);
   assert.equal(scaleFactor(), 1.25, "reduced motion snaps to the latest window scale");
   assert.equal(frames.size, 0);
   setReducedMotion(false);
-  frame(14300);
+  frame(16300);
   assert.equal(scaleFactor(), 1.25);
 }
 

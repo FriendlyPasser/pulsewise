@@ -188,7 +188,17 @@
       });
       drawSpark(plot, pts, breaks, 30, times ? 8 : 1);
     });
-    netGraph = times ? { times: times, peaks: peaks, reference: reference } : null;
+    if (times) {
+      var edges = times.map(function (at, i) {
+        return {
+          start: i > 0 && !breaks.includes(i) ? times[i - 1] : at,
+          end: i + 1 < times.length && !breaks.includes(i + 1) ? times[i + 1] : at
+        };
+      });
+      netGraph = { times: times, peaks: peaks, reference: reference, edges: edges };
+    } else {
+      netGraph = null;
+    }
     if (!times) setNetworkScale(1, Math.max.apply(null, peaks));
   }
 
@@ -216,10 +226,11 @@
     var left = right - sparkWindow, scale = netScaleMin, peak = 0;
     for (var i = 0; i < netGraph.times.length; i++) {
       var at = netGraph.times[i], value = netGraph.peaks[i];
-      var distance = Math.max(left - at, at - right, 0);
-      if (!distance) peak = Math.max(peak, value);
+      if (left <= at && at <= right) peak = Math.max(peak, value);
+      var edge = netGraph.edges[i];
+      var distance = Math.max(left - edge.end, edge.start - right, 0);
       if (distance && (!animate || distance >= netScaleEase)) continue;
-      // Ease a peak into the scale before it enters, and out after it leaves.
+      // Keep the peak's scale while either of its spline segments is visible.
       var t = 1 - distance / netScaleEase;
       scale = Math.max(scale, netScaleMin + (value - netScaleMin) * t * t * (3 - 2 * t));
     }
