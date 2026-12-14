@@ -12,6 +12,7 @@ import (
 type DiskActivity struct {
 	Available bool     `json:"available"`
 	Seconds   int64    `json:"seconds"`
+	At        int64    `json:"at"`
 	History   []IORate `json:"history"`
 	Apps      []AppIO  `json:"apps"`
 }
@@ -273,7 +274,10 @@ func (t *diskTracker) detail(window, now time.Duration) DiskActivity {
 		ring = &t.fiveMinutes
 	}
 	d.Apps = t.groupActivity(ring, window)
-	d.History = t.chart(t.last, time.Minute)
+	d.At = t.last.Milliseconds()
+	// The page scrolls a few seconds behind the newest sample, so it needs
+	// a little history beyond the minute it shows.
+	d.History = t.chart(t.last, time.Minute+5*time.Second)
 	return d
 }
 

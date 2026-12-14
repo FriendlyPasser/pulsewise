@@ -937,6 +937,9 @@ async function checkDiskDetail() {
   let nextTimerID = 1;
   let diskFetches = 0;
   const requests = [];
+  const frames = [];
+  const clockNow = 5000;
+  const activityAt = 100000;
 
   let diskState = {
     disk: { total: 1e12, used: 750e9, available: 250e9 },
@@ -1004,7 +1007,7 @@ async function checkDiskDetail() {
         ];
         for (const app of apps) app.processes = [{ ...app, pid: 120 }];
         const history = [{ age: 0, write: 7000, read: 2000 }, { age: 5, write: 0, read: 0 }];
-        return Promise.resolve({ ok: true, json: async () => ({ available: true, seconds: 10, apps, history }) });
+        return Promise.resolve({ ok: true, json: async () => ({ available: true, seconds: 10, at: activityAt, apps, history }) });
       }
       if (url === "/api/disk") {
         diskFetches++;
@@ -1042,6 +1045,18 @@ async function checkDiskDetail() {
       }
       throw new Error("unexpected URL: " + url);
     },
+    matchMedia(query) {
+      assert.equal(query, "(prefers-reduced-motion: reduce)");
+      return { matches: false };
+    },
+    performance: { now: () => clockNow },
+    requestAnimationFrame(cb) {
+      frames.push(cb);
+      return frames.length;
+    },
+    cancelAnimationFrame(id) {
+      frames[id - 1] = null;
+    },
     setInterval(cb, ms) {
       assert.ok(ms === 300 || ms === 1000);
       const id = nextTimerID++;
@@ -1064,6 +1079,11 @@ async function checkDiskDetail() {
   assert.equal(el("ioWrite").textContent, "7 KB/s");
   assert.equal(el("ioRead").textContent, "2 KB/s");
   assert.match(el("ioWriteLine").getAttribute("d"), /^M480.*L440/);
+  assert.match(el("ioPlot").getAttribute("transform"), /^translate\(18\.000 63\) scale\(1 1\)/, "chart trails the newest sample");
+  frames.at(-1)(clockNow + 1125);
+  assert.match(el("ioPlot").getAttribute("transform"), /^translate\(9\.000 /, "chart slides between samples");
+  frames.at(-1)(clockNow + 2250);
+  assert.match(el("ioPlot").getAttribute("transform"), /^translate\(0\.000 /, "chart reaches the newest sample");
   const list = el("ioList");
   const firstApp = () => list.children[0].children[0].children[0];
   assert.equal(firstApp().children[0].children[1].textContent, "Beta");

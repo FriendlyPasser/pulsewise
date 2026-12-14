@@ -77,7 +77,7 @@ func TestIOHistoryWindows(t *testing.T) {
 	for _, w := range []time.Duration{time.Minute, 5 * time.Minute, time.Hour, 24 * time.Hour} {
 		a := d.detail(w, d.last)
 		if len(a.Apps) != 1 || a.Apps[0].Write != uint64(w.Seconds()) || a.Seconds != int64(w.Seconds()) ||
-			len(a.History) != 60 || a.History[0].Write != 1 || a.History[59].Age != 59 {
+			len(a.History) != 65 || a.History[0].Write != 1 || a.History[64].Age != 64 {
 			t.Fatalf("%s: %+v", w, a)
 		}
 	}
