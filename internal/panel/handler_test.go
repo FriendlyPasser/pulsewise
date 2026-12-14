@@ -24,6 +24,32 @@ type fixedSnapshots struct {
 func (s fixedSnapshots) Latest() stats.Snapshot           { return s.snapshot }
 func (s fixedSnapshots) MemoryDetail() stats.MemoryDetail { return s.detail }
 
+func (s fixedSnapshots) DiskRates() []stats.IORate {
+	return []stats.IORate{{Read: 1000, Write: 2000}}
+}
+
+func (s fixedSnapshots) DiskActivity(window time.Duration) stats.DiskActivity {
+	return stats.DiskActivity{Seconds: int64(window.Seconds())}
+}
+
+func TestDiskActivityWindows(t *testing.T) {
+	h := Handler(&testHost{}, fixedSnapshots{}, nil, nil, LocaleZhCN)
+	for window, seconds := range map[string]int64{"1m": 60, "5m": 300, "1h": 3600, "24h": 86400, "": 0, "yesterday": 0, "30m": 0} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/disk/activity?window="+window, nil))
+		if seconds == 0 {
+			if w.Code != 400 {
+				t.Errorf("accepted window %q", window)
+			}
+			continue
+		}
+		var d stats.DiskActivity
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &d) != nil || d.Seconds != seconds {
+			t.Errorf("%s: %d %s", window, w.Code, w.Body)
+		}
+	}
+}
+
 type testHost struct {
 	height     int
 	openMemory int
@@ -132,11 +158,14 @@ func TestStateContract(t *testing.T) {
 	}
 	h := Handler(&testHost{}, fixedSnapshots{snapshot: want}, nil, nil, LocaleZhCN)
 	rw := request(h, "GET", "/api/state", "")
-	var got stats.Snapshot
+	var got struct {
+		stats.Snapshot
+		DiskIO []stats.IORate `json:"diskIO"`
+	}
 	if err := json.Unmarshal(rw.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if rw.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
+	if rw.Code != http.StatusOK || !reflect.DeepEqual(got.Snapshot, want) || !reflect.DeepEqual(got.DiskIO, fixedSnapshots{}.DiskRates()) {
 		t.Fatalf("response %d: %+v", rw.Code, got)
 	}
 	if rw.Header().Get("Content-Type") != "application/json" || rw.Header().Get("Cache-Control") != "no-store" {
@@ -636,20 +665,20 @@ func TestLocalizedDiskHTML(t *testing.T) {
 		{
 			name:    "simplified chinese",
 			loc:     LocaleZhCN,
-			want:    []string{`<html lang="zh-CN">`, "磁盘大文件详情", "扫描目录", "选择目录…", "开始扫描", "大文件列表", "APFS"},
-			notWant: []string{`<html lang="en">`, "Large Disk Files", "Choose Folder…"},
+			want:    []string{`<html lang="zh-CN">`, "读写活动", "大文件", "扫描目录", "选择目录…", "开始扫描", "大文件列表", "APFS"},
+			notWant: []string{`<html lang="en">`, "Disk Activity", "Large Files", "Choose Folder…"},
 		},
 		{
 			name:    "english",
 			loc:     LocaleEn,
-			want:    []string{`<html lang="en">`, "Large Disk Files", "Scan Folder", "Choose Folder…", "Largest Files", "APFS"},
-			notWant: []string{`<html lang="zh-CN">`, "磁盘大文件详情", "选择目录…"},
+			want:    []string{`<html lang="en">`, "Disk Activity", "Large Files", "Scan Folder", "Choose Folder…", "Largest Files", "APFS"},
+			notWant: []string{`<html lang="zh-CN">`, "读写活动", "大文件", "选择目录…"},
 		},
 		{
 			name:    "unknown locale defaults to english",
 			loc:     Locale("fr"),
-			want:    []string{`<html lang="en">`, "Large Disk Files", "Largest Files"},
-			notWant: []string{`<html lang="zh-CN">`, "磁盘大文件详情"},
+			want:    []string{`<html lang="en">`, "Disk Activity", "Large Files", "Largest Files"},
+			notWant: []string{`<html lang="zh-CN">`, "读写活动", "大文件"},
 		},
 	}
 

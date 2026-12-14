@@ -56,7 +56,13 @@ for snapshot := range sampler.Subscribe(ctx) {
 
 进程内存统计在 `internal/stats` 中按 macOS“活动监视器”口径读取当前用户进程的物理内存占用（`proc_pid_rusage` 的 `ri_phys_footprint`），无需 root 权限。多进程合并依次依据可执行文件路径最外层 `.app` / `.app.bundle` 名称（覆盖嵌套 helper 与 Chromium `code_sign_clone`）、macOS `responsibility_get_pid_responsible_for_pid` 责任进程（覆盖由 `launchd` 拉起的 WebKit/AppKit XPC 服务）及父进程 `ppid` 链（覆盖子命令行进程）。仍无法归属到 `.app` 包的当前用户进程归入 `unattributed`，并在页面说明中标明其他系统账户进程与内核联动内存因权限边界不纳入单进程列表。
 
-磁盘大文件扫描同样独立于每秒一次的 `Snapshot` 采样循环，由 `stats.DiskScanner` 按需执行。用户点击总览面板的硬盘区域时，页面请求 `POST /api/disk/open`，原生宿主打开名为 `disk` 的标准 Wails 窗口加载 `/disk.html`，并在窗口关闭事件（`WindowWillClose`）触发时取消进行中的扫描。详情页在加载时读取 `GET /api/disk`，仅在扫描处于 `scanning` 且页面可见时每 300 毫秒轮询一次状态。`POST /api/disk/scan` 与 `POST /api/disk/cancel` 控制异步遍历。原生的目录选择对话框（`POST /api/disk/choose`）与“在 Finder 中显示”（`POST /api/disk/reveal`）通过可选接口 `panel.DiskUI` 暴露，浏览器宿主无需实现虚假原生弹窗。扫描按文件实际分配磁盘空间（Darwin 下为 `st_blocks * 512`）保留前 100 个最大文件，不跟随符号链接、不跨文件系统挂载点、对多硬链接按 `(dev, ino)` 去重，并记录因权限或读取失败跳过的目录，以便与 APFS 容器 `statfs` 容量统计互为对照。
+磁盘读写由 `stats.diskTracker` 在启动时建立基线，复用 `Sampler.Run` 的时钟。每秒发布系统快照后检查是否需要采样，后台约 5 秒一次。详情页默认打开“读写活动”，可见时每秒请求 `GET /api/disk/activity?window=5m`，可选范围为 `1m`、`5m`、`1h` 和 `24h`。总览面板通过原有的 `/api/state` 请求取得 `diskIO`，只读取最近 25 秒的读写速率与样本年龄，供 16 秒曲线、显示缓冲和低频采样的边界绘制使用。两种请求都会将逐秒采样延长 2.5 秒，两处都不可见后自动恢复低频。读写排行只在请求时汇总，不进入 `Snapshot` 或菜单栏订阅。速率曲线展示近 60 秒的采样点，横轴使用真实时间间隔。
+
+采样时用 `proc_listpids(PROC_UID_ONLY)` 限定当前用户，在 C 中批量读取 `proc_pid_rusage` 的 `ri_diskio_bytesread` 和 `ri_diskio_byteswritten`。PID 与启动时间共同标识进程实例，只为新实例查询名称和归属信息。内存和磁盘共用应用归属规则，读写排行将没有所属应用的进程按可执行文件名归组。进程在上轮采样后新启动时计入首次读数，计数回退、读取失败或间隔超过 10 秒时重新建立基线。两次采样间启动又退出的进程可能漏计。统计跨卷，不能与系统盘容量变化或 SSD 物理写入量直接对比。
+
+内存中的三组环形缓冲区分别保留最近 302 次采样、60 个分钟段和 288 个五分钟段。长时间范围包含当前段，起点按整段取舍。每段只存有变化的进程，最多保留 256 个进程实例的明细，超出的读写量合计到“其他进程”。已完成的时间段用可复用的紧凑数组存储，进程退出后保留已记录的用量。退出应用即清空。可用 `go test ./internal/stats -run '^$' -bench DiskActivity -benchmem` 测量本机采样成本和模拟一天的保留堆内存。
+
+磁盘大文件扫描独立于每秒一次的 `Snapshot` 采样循环，由 `stats.DiskScanner` 按需执行。用户点击总览面板的硬盘区域时，页面请求 `POST /api/disk/open`，原生宿主打开名为 `disk` 的标准 Wails 窗口加载 `/disk.html`，并在窗口关闭事件（`WindowWillClose`）触发时取消进行中的扫描。详情页在加载时读取 `GET /api/disk`，仅在扫描处于 `scanning` 且“大文件”页可见时每 300 毫秒轮询一次状态。`POST /api/disk/scan` 与 `POST /api/disk/cancel` 控制异步遍历。原生的目录选择对话框（`POST /api/disk/choose`）与“在 Finder 中显示”（`POST /api/disk/reveal`）通过可选接口 `panel.DiskUI` 暴露，浏览器宿主无需实现虚假原生弹窗。扫描按文件实际分配磁盘空间（Darwin 下为 `st_blocks * 512`）保留前 100 个最大文件，不跟随符号链接、不跨文件系统挂载点、对多硬链接按 `(dev, ino)` 去重，并记录因权限或读取失败跳过的目录，以便与 APFS 容器 `statfs` 容量统计互为对照。
 
 菜单栏显示偏好由 `gui` 管理。右键菜单“菜单栏显示”选择 1 到 4 项监控，默认 CPU、GPU、内存，三柱恢复原来的柱宽。监控定义统一管理保存键名、菜单标签、取值和排列顺序，图标与悬停提示只显示已选项目。详情面板继续显示全部监控。
 
@@ -72,7 +78,7 @@ for snapshot := range sampler.Subscribe(ctx) {
 2. 每次采样更新缓存，保留最近 17 个内存历史点，以及最近 21 个 CPU、GPU 和网络历史点。滚动曲线共用 `loadHistoryAt` 的采样时间戳。
 3. 每个订阅者有一个容量为 1 的通道。未消费的旧快照会被最新快照替换，采样不等待界面处理。
 4. `Latest()` 和每个订阅通道都返回独立的历史切片，调用方修改自己的快照不会污染其他读者。
-5. 总览面板可见时每秒读取 `/api/state`，菜单栏通过订阅更新。CPU、GPU 百分比和网络速率立即显示最新值；它们的曲线共用单调时钟，在 16 秒窗口内以 2.25 秒缓冲滚动。面板收起时停止动画和轮询；启用「减弱动态效果」时，曲线和量程仅在收到新样本时更新。内存曲线不使用该滚动时钟。
+5. 总览面板可见时每秒读取 `/api/state`，菜单栏通过订阅更新。CPU、GPU 百分比、磁盘读写和网络速率立即显示最新值；它们的曲线共用单调时钟，在 16 秒窗口内以 2.25 秒缓冲滚动。面板收起时停止动画和轮询；启用「减弱动态效果」时，曲线和量程仅在收到新样本时更新。内存曲线不使用该滚动时钟。
 6. 宿主退出时取消采样、订阅和更新检查。原生退出仍调用 `Quitting()`，尝试安装已下载的更新。
 
 更新器的自动调度和检查请求共享构造时传入的应用生命周期。HTTP 请求结束不会中断已经开始的更新；应用退出会取消请求和下载。

@@ -489,7 +489,7 @@
 
     renderFiles(scan, msg);
 
-    if (scanning && isVisible()) {
+    if (scanning && isVisible() && !$("filesPane").hidden) {
       startPolling();
     } else {
       stopPolling();
@@ -652,15 +652,33 @@
     }
   });
 
-  document.addEventListener("visibilitychange", function () {
-    if (isVisible()) {
-      refresh();
-    } else {
-      stopPolling();
-    }
-  });
-  window.addEventListener("pagehide", stopPolling);
-  window.addEventListener("beforeunload", stopPolling);
+  var activity = createDiskActivity($, el, diskSize);
 
-  refresh();
+  function pause() {
+    activity.stop();
+    stopPolling();
+  }
+
+  function resume() {
+    pause();
+    if (!isVisible()) return;
+    if (!$("activityPane").hidden) activity.start();
+    refresh();
+  }
+
+  function selectPane(files) {
+    $("filesPane").hidden = !files;
+    $("activityPane").hidden = files;
+    $("filesTab").setAttribute("aria-pressed", String(files));
+    $("activityTab").setAttribute("aria-pressed", String(!files));
+    resume();
+  }
+
+  $("activityTab").addEventListener("click", function () { selectPane(false); });
+  $("filesTab").addEventListener("click", function () { selectPane(true); });
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("pageshow", function (e) { if (e.persisted) resume(); });
+  window.addEventListener("beforeunload", pause);
+  selectPane(false);
 })();

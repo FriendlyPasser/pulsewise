@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FriendlyPasser/pulsewise/internal/stats"
 )
@@ -38,6 +39,14 @@ type diskDetailResponse struct {
 }
 
 func registerDisk(mux *http.ServeMux, s SnapshotSource, d DiskScanner, ui DiskUI) {
+	mux.HandleFunc("GET /api/disk/activity", func(rw http.ResponseWriter, r *http.Request) {
+		window, err := time.ParseDuration(r.URL.Query().Get("window"))
+		if err != nil || (window != time.Minute && window != 5*time.Minute && window != time.Hour && window != 24*time.Hour) {
+			http.Error(rw, "window", http.StatusBadRequest)
+			return
+		}
+		writeJSON(rw, s.DiskActivity(window))
+	})
 	mux.HandleFunc("GET /api/disk", func(rw http.ResponseWriter, _ *http.Request) {
 		defaultRoot := ""
 		presets := []stats.DiskScopePreset{}

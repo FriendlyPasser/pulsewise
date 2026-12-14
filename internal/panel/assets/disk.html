@@ -14,7 +14,7 @@
 </nav>
 <main class="detail detail-disk">
   <header class="detail-head">
-    <h1>{{.DiskDetailTitle}}</h1>
+    <h1>{{.DiskScope}}</h1>
     <span class="value detail-total detail-total-disk" id="detailDiskUsage">–</span>
   </header>
 
@@ -28,51 +28,91 @@
     </div>
   </section>
 
-  <section class="card detail-section disk-controls">
-    <div class="section-head">
-      <span class="section-title">{{.DiskScopeLabel}}</span>
-      <button type="button" class="btn-secondary" id="chooseDirBtn" hidden>{{.DiskChooseFolder}}</button>
-    </div>
-    <div class="disk-controls-body">
-      <div class="scope-row">
-        <input type="text" class="scope-input" id="scanRootInput" aria-label="{{.DiskScopeLabel}}" spellcheck="false" autocomplete="off">
-        <button type="button" class="btn-primary" id="startScanBtn">{{.DiskStartScan}}</button>
-        <button type="button" class="btn-secondary" id="cancelScanBtn" hidden>{{.DiskCancelScan}}</button>
+  <div class="io-switch disk-tabs">
+    <button id="activityTab" aria-pressed="true" aria-controls="activityPane">{{.DiskActivity}}</button>
+    <button id="filesTab" aria-pressed="false" aria-controls="filesPane">{{.DiskFiles}}</button>
+  </div>
+  <div class="disk-pane" id="activityPane">
+    <section class="card detail-summary io-chart">
+      <div class="io-legend">
+        <span class="io-write">{{.IOWrite}} <strong id="ioWrite">–</strong></span>
+        <span class="io-read">{{.IORead}} <strong id="ioRead">–</strong></span>
+        <span class="section-meta">{{.IOTrend}}</span>
       </div>
-      <div class="scope-presets" id="scopePresets"></div>
-    </div>
-  </section>
+      <svg viewBox="0 0 480 64" preserveAspectRatio="none" aria-hidden="true">
+        <path class="io-grid" d="M0 1H480 M0 32H480 M0 63H480"/>
+        <path class="io-read" id="ioReadLine"/>
+        <path class="io-write" id="ioWriteLine"/>
+      </svg>
+    </section>
+    <section class="card detail-section" id="ioRank">
+      <div class="io-controls">
+        <div class="io-switch">
+          <button id="sortWrite" aria-pressed="true">{{.IOWrite}}</button>
+          <button id="sortRead" aria-pressed="false">{{.IORead}}</button>
+        </div>
+        <div class="io-switch">
+          <button id="io1m" aria-pressed="false">{{.IOMinute}}</button>
+          <button id="io5m" aria-pressed="true">{{.IOFive}}</button>
+          <button id="io1h" aria-pressed="false">{{.IOHour}}</button>
+          <button id="io24h" aria-pressed="false">{{.IODay}}</button>
+        </div>
+      </div>
+      <div class="io-cols io-head section-meta">
+        <span>{{.IOApp}} <span id="ioCoverage" hidden></span></span><span>{{.IOTotal}}</span><span>{{.IORate}}</span>
+      </div>
+      <div id="ioList" class="app-list"></div>
+      <div id="ioEmpty" class="empty-state">…</div>
+    </section>
+    <footer class="mem-notes"><p>{{.IONote}}</p></footer>
+  </div>
+  <div class="disk-pane" id="filesPane" hidden>
+    <section class="card detail-section disk-controls">
+      <div class="section-head">
+        <span class="section-title">{{.DiskScopeLabel}}</span>
+        <button type="button" class="btn-secondary" id="chooseDirBtn" hidden>{{.DiskChooseFolder}}</button>
+      </div>
+      <div class="disk-controls-body">
+        <div class="scope-row">
+          <input type="text" class="scope-input" id="scanRootInput" aria-label="{{.DiskScopeLabel}}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn-primary" id="startScanBtn">{{.DiskStartScan}}</button>
+          <button type="button" class="btn-secondary" id="cancelScanBtn" hidden>{{.DiskCancelScan}}</button>
+        </div>
+        <div class="scope-presets" id="scopePresets"></div>
+      </div>
+    </section>
 
-  <section class="card detail-section disk-status" id="scanStatusCard">
-    <div class="status-head">
-      <span class="status-badge" id="scanStatusBadge"></span>
-      <span class="status-text" id="scanStatusText"></span>
-    </div>
-    <div class="status-meta" id="scanMetaRow" hidden>
-      <span id="scanScopeMeta"></span>
-      <span id="scanTimeMeta"></span>
-      <span id="scanTotalsMeta"></span>
-    </div>
-    <div class="status-warning" id="scanWarning" hidden>
-      <div class="status-warning-text" id="scanWarningText"></div>
-      <ul class="skipped-list" id="skippedList" hidden></ul>
-    </div>
-  </section>
+    <section class="card detail-section disk-status" id="scanStatusCard">
+      <div class="status-head">
+        <span class="status-badge" id="scanStatusBadge"></span>
+        <span class="status-text" id="scanStatusText"></span>
+      </div>
+      <div class="status-meta" id="scanMetaRow" hidden>
+        <span id="scanScopeMeta"></span>
+        <span id="scanTimeMeta"></span>
+        <span id="scanTotalsMeta"></span>
+      </div>
+      <div class="status-warning" id="scanWarning" hidden>
+        <div class="status-warning-text" id="scanWarningText"></div>
+        <ul class="skipped-list" id="skippedList" hidden></ul>
+      </div>
+    </section>
 
-  <section class="card detail-section">
-    <div class="section-head">
-      <span class="section-title">{{.DiskFilesHeading}}</span>
-      <span class="section-meta" id="fileListMeta">–</span>
-    </div>
-    <div class="reveal-error" id="revealError" role="alert" hidden></div>
-    <div class="file-list" id="fileList"></div>
-  </section>
+    <section class="card detail-section">
+      <div class="section-head">
+        <span class="section-title">{{.DiskFilesHeading}}</span>
+        <span class="section-meta" id="fileListMeta">–</span>
+      </div>
+      <div class="reveal-error" id="revealError" role="alert" hidden></div>
+      <div class="file-list" id="fileList"></div>
+    </section>
 
-  <footer class="mem-notes" id="diskNotes">
-    <p>{{.DiskNoteBasis}}</p>
-    <p>{{.DiskNoteAPFS}}</p>
-    <p>{{.DiskNotePermissions}}</p>
-  </footer>
+    <footer class="mem-notes" id="diskNotes">
+      <p>{{.DiskNoteBasis}}</p>
+      <p>{{.DiskNoteAPFS}}</p>
+      <p>{{.DiskNotePermissions}}</p>
+    </footer>
+  </div>
 </main>
 <div class="confirm-backdrop" id="trashConfirm" hidden>
   <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="trashConfirmTitle" aria-describedby="trashConfirmPath">
@@ -89,6 +129,7 @@
     </div>
   </div>
 </div>
+<script src="activity.js"></script>
 <script src="disk.js"></script>
 </body>
 </html>

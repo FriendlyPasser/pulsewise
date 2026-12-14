@@ -29,6 +29,19 @@ type panelMessages struct {
 	DiskAvailable          string
 	DiskOpenDetail         string
 	DiskDetailTitle        string
+	DiskActivity           string
+	DiskFiles              string
+	IORead                 string
+	IOWrite                string
+	IOTrend                string
+	IOMinute               string
+	IOFive                 string
+	IOHour                 string
+	IODay                  string
+	IOApp                  string
+	IOTotal                string
+	IORate                 string
+	IONote                 string
 	DiskScopeLabel         string
 	DiskChooseFolder       string
 	DiskStartScan          string
@@ -71,8 +84,21 @@ var messagesZhCN = panelMessages{
 	DiskUnavailable:        "容量暂不可用",
 	DiskUsed:               "已用",
 	DiskAvailable:          "可用",
-	DiskOpenDetail:         "查看磁盘大文件详情",
-	DiskDetailTitle:        "磁盘大文件详情",
+	DiskOpenDetail:         "查看磁盘读写活动与大文件",
+	DiskDetailTitle:        "硬盘详情",
+	DiskActivity:           "读写活动",
+	DiskFiles:              "大文件",
+	IORead:                 "读取",
+	IOWrite:                "写入",
+	IOTrend:                "近 60 秒",
+	IOMinute:               "1 分钟",
+	IOFive:                 "5 分钟",
+	IOHour:                 "1 小时",
+	IODay:                  "24 小时",
+	IOApp:                  "应用 / 进程",
+	IOTotal:                "累计",
+	IORate:                 "当前速率",
+	IONote:                 "仅统计当前用户可读取的进程，可能漏掉短时进程。读写量涵盖各磁盘，与 SSD 实际写入量有差异。历史保存在内存中，退出后清空。",
 	DiskScopeLabel:         "扫描目录",
 	DiskChooseFolder:       "选择目录…",
 	DiskStartScan:          "开始扫描",
@@ -115,8 +141,21 @@ var messagesEn = panelMessages{
 	DiskUnavailable:        "Capacity unavailable",
 	DiskUsed:               "Used",
 	DiskAvailable:          "Available",
-	DiskOpenDetail:         "View large disk files",
-	DiskDetailTitle:        "Large Disk Files",
+	DiskOpenDetail:         "View disk activity and large files",
+	DiskDetailTitle:        "Disk Details",
+	DiskActivity:           "Disk Activity",
+	DiskFiles:              "Large Files",
+	IORead:                 "Read",
+	IOWrite:                "Write",
+	IOTrend:                "Last 60s",
+	IOMinute:               "1 min",
+	IOFive:                 "5 min",
+	IOHour:                 "1 hr",
+	IODay:                  "24 hr",
+	IOApp:                  "App / Process",
+	IOTotal:                "Total",
+	IORate:                 "Current rate",
+	IONote:                 "Includes readable processes for this user across disks. Short-lived processes may be missed. Totals can differ from physical SSD writes. Quitting clears the history.",
 	DiskScopeLabel:         "Scan Folder",
 	DiskChooseFolder:       "Choose Folder…",
 	DiskStartScan:          "Scan",

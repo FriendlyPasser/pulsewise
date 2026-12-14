@@ -106,6 +106,29 @@ def check(binary):
                 available = capacity.f_bavail * capacity.f_frsize
                 assert abs(disk["available"] - available) < 256 * 1024 * 1024
 
+            # Request foreground sampling, then produce a real write in this
+            # already-running process and verify attribution through HTTP.
+            with request("/api/disk/activity?window=5m") as response:
+                assert json.load(response)["available"]
+            with tempfile.TemporaryFile() as probe:
+                probe.write(os.urandom(1024 * 1024))
+                probe.flush()
+                os.fsync(probe.fileno())
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                with request("/api/disk/activity?window=5m") as response:
+                    activity = json.load(response)
+                if any(p["pid"] == os.getpid() and p["write"] > 0
+                       for app in activity["apps"] for p in (app["processes"] or [])):
+                    assert any(pt["write"] > 0 for pt in activity["history"])
+                    trace = snapshot()["diskIO"]
+                    assert any(pt["write"] > 0 for pt in trace)
+                    assert all(0 <= pt["age"] < 25 and pt["read"] >= 0 for pt in trace)
+                    assert "apps" not in snapshot()
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError("probe process missing from disk activity")
             check_disk(first)
             check_network(first)
             check_load_history(first)
@@ -130,7 +153,7 @@ def check(binary):
                 ("/memory.html", b"unattributedList"), ("/disk", b"fileList"),
                 ("/disk.html", b"scanRootInput"), ("/app.js", b"/api/state"),
                 ("/memory.js", b"/api/memory"), ("/disk.js", b"/api/disk"),
-                ("/app.css", b"--panel"),
+                ("/app.css", b"--panel"), ("/activity.js", b"/api/disk/activity"),
             ):
                 with request(path) as response:
                     asset = response.read()

@@ -59,7 +59,7 @@
     return Math.round(bytes / 1e6) + " MB";
   }
 
-  // Network rates use decimal SI units, matching Activity Monitor's Network tab.
+  // Network and disk rates use decimal SI units.
   function rate(bytesPerSec) {
     var v = Math.max(0, bytesPerSec || 0);
     if (v >= 1e9) return (v / 1e9).toFixed(2) + " GB/s";
@@ -127,18 +127,26 @@
   var sparkWindow = 16000;
   var sparkDelay = 2250;
   var sparkResetGap = 4000;
-  var netScaleEase = 600;
-  var netScaleMin = 1000;
+  var rateScaleEase = 600;
+  var rateScaleMin = 1000;
   var pixelsPerMs = sparkWidth / sparkWindow;
   function sparkPlot(id) {
     return { line: $(id + "Spark"), area: $(id + "Area") };
   }
   var sparkPlots = ["cpu", "gpu"].map(sparkPlot);
-  var netPlots = ["netDown", "netUp"].map(sparkPlot);
   var scrollGroups = ["cpuPlot", "gpuPlot"].map($);
-  var netPlot = $("netPlot");
-  var netGraph = null;
-  var netScaleFactor, netVisiblePeak;
+  // Both rate charts follow the CPU/GPU clock but keep separate scales.
+  function rateChart(prefix, keys) {
+    return {
+      keys: keys,
+      plots: keys.map(function (key) { return sparkPlot(prefix + key[0].toUpperCase() + key.slice(1)); }),
+      plot: $(prefix + "Plot"), scale: $(prefix + "Scale"), peak: $(prefix + "Peak"),
+      graph: null
+    };
+  }
+  var netChart = rateChart("net", ["down", "up"]);
+  var diskChart = rateChart("disk", ["write", "read"]);
+  var rateCharts = [netChart, diskChart];
   var reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   var nativeReducedMotion;
   var sparkState = null;
@@ -175,14 +183,16 @@
   function moveSparks(offset) {
     var transform = "translate(" + offset.toFixed(3) + " 0)";
     scrollGroups.forEach(function (group) { group.setAttribute("transform", transform); });
-    if (netGraph) netPlot.setAttribute("transform", transform);
+    rateCharts.forEach(function (chart) {
+      if (chart.graph) chart.plot.setAttribute("transform", transform);
+    });
   }
 
-  function drawNetwork(history, xs, breaks, times) {
-    var peaks = history.map(function (p) { return Math.max(0, p.down || 0, p.up || 0); });
-    var reference = peaks.reduce(function (m, p) { return Math.max(m, p); }, netScaleMin);
-    netPlots.forEach(function (plot, i) {
-      var key = i === 0 ? "down" : "up";
+  function drawRates(chart, history, xs, breaks, times) {
+    var peaks = history.map(function (p) { return Math.max(0, p[chart.keys[0]] || 0, p[chart.keys[1]] || 0); });
+    var reference = peaks.reduce(function (m, p) { return Math.max(m, p); }, rateScaleMin);
+    chart.plots.forEach(function (plot, i) {
+      var key = chart.keys[i];
       var pts = xs.map(function (x, j) {
         return [x, 30 - 28 * (Math.max(0, history[j][key] || 0) / reference)];
       });
@@ -195,46 +205,63 @@
           end: i + 1 < times.length && !breaks.includes(i + 1) ? times[i + 1] : at
         };
       });
-      netGraph = { times: times, peaks: peaks, reference: reference, edges: edges };
+      chart.graph = { times: times, peaks: peaks, reference: reference, edges: edges };
     } else {
-      netGraph = null;
+      chart.graph = null;
     }
-    if (!times) setNetworkScale(1, Math.max.apply(null, peaks));
+    if (!times) setRateScale(chart, 1, Math.max(0, ...peaks));
   }
 
   function sampleNetwork(history) {
     var n = 17, step = sparkWidth / (n - 1);
     var slice = history.slice(-n);
     var win = Array(n - slice.length).fill({ down: 0, up: 0 }).concat(slice);
-    drawNetwork(win, Array.from({ length: n }, function (_, i) { return i * step; }), [], null);
-    netPlot.setAttribute("transform", "translate(0.000 0)");
+    drawRates(netChart, win, Array.from({ length: n }, function (_, i) { return i * step; }), [], null);
+    netChart.plot.setAttribute("transform", "translate(0.000 0)");
   }
 
-  function setNetworkScale(factor, peak) {
-    if (factor !== netScaleFactor) {
-      $("netScale").setAttribute("transform", "translate(0 30) scale(1 " + factor + ") translate(0 -30)");
-      netScaleFactor = factor;
-    }
-    if (peak !== netVisiblePeak) {
-      $("netPeak").textContent = rate(peak);
-      netVisiblePeak = peak;
+  function drawDiskRates(s) {
+    // Disk points arrive newest first. Keep actual spacing across the
+    // transition from five-second background polls to one-second polls.
+    var history = (s.diskIO || []).slice().reverse();
+    var latest = history[history.length - 1];
+    $("diskWrite").textContent = latest ? rate(latest.write) : "–";
+    $("diskRead").textContent = latest ? rate(latest.read) : "–";
+    var times = history.map(function (p) { return s.at - p.age * 1000; });
+    var xs = history.map(function (p) { return sparkWidth - p.age * 1000 * pixelsPerMs; });
+    drawRates(diskChart, history, xs, [], latest ? times : null);
+    if (!latest) {
+      diskChart.peak.textContent = "–";
+      diskChart.visiblePeak = undefined;
     }
   }
 
-  function scaleNetwork(right, animate) {
-    if (!netGraph) return;
-    var left = right - sparkWindow, scale = netScaleMin, peak = 0;
-    for (var i = 0; i < netGraph.times.length; i++) {
-      var at = netGraph.times[i], value = netGraph.peaks[i];
+  function setRateScale(chart, factor, peak) {
+    if (factor !== chart.factor) {
+      chart.scale.setAttribute("transform", "translate(0 30) scale(1 " + factor + ") translate(0 -30)");
+      chart.factor = factor;
+    }
+    if (peak !== chart.visiblePeak) {
+      chart.peak.textContent = rate(peak);
+      chart.visiblePeak = peak;
+    }
+  }
+
+  function scaleRates(chart, right, animate) {
+    var graph = chart.graph;
+    if (!graph) return;
+    var left = right - sparkWindow, scale = rateScaleMin, peak = 0;
+    for (var i = 0; i < graph.times.length; i++) {
+      var at = graph.times[i], value = graph.peaks[i];
       if (left <= at && at <= right) peak = Math.max(peak, value);
-      var edge = netGraph.edges[i];
+      var edge = graph.edges[i];
       var distance = Math.max(left - edge.end, edge.start - right, 0);
-      if (distance && (!animate || distance >= netScaleEase)) continue;
+      if (distance && (!animate || distance >= rateScaleEase)) continue;
       // Keep the peak's scale while either of its spline segments is visible.
-      var t = 1 - distance / netScaleEase;
-      scale = Math.max(scale, netScaleMin + (value - netScaleMin) * t * t * (3 - 2 * t));
+      var t = 1 - distance / rateScaleEase;
+      scale = Math.max(scale, rateScaleMin + (value - rateScaleMin) * t * t * (3 - 2 * t));
     }
-    setNetworkScale(netGraph.reference / scale, peak);
+    setRateScale(chart, graph.reference / scale, peak);
   }
 
   function stopSpark() {
@@ -250,7 +277,7 @@
   function scrollSparks(now) {
     var right = Math.min(sparkTime(now), sparkState.at);
     moveSparks((sparkState.at - right) * pixelsPerMs);
-    scaleNetwork(right, true);
+    for (var chart of rateCharts) scaleRates(chart, right, true);
     lastSparkFrame = now;
     if (right < sparkState.at && sparkFrame === null) {
       sparkFrame = requestAnimationFrame(function (frameTime) {
@@ -272,6 +299,7 @@
     var previous = sparkState;
     sparkState = s;
     if (!force && previous && previous.at === s.at && s.at > 0) return;
+    drawDiskRates(s);
 
     if (!Array.isArray(times) || !times.length ||
         times[times.length - 1] !== s.at || histories.some(function (h) { return h.length !== times.length; })) {
@@ -307,7 +335,7 @@
       if (sampleTimes[i] - sampleTimes[i - 1] > sparkResetGap) breaks.push(i);
     }
     if (network.length === times.length) {
-      drawNetwork(network.slice(first), xs, breaks, sampleTimes);
+      drawRates(netChart, network.slice(first), xs, breaks, sampleTimes);
     } else {
       sampleNetwork(network);
     }
@@ -327,7 +355,7 @@
       scrollSparks(now);
     } else {
       moveSparks(delay * pixelsPerMs);
-      scaleNetwork(s.at - delay, animate);
+      for (var chart of rateCharts) scaleRates(chart, s.at - delay, animate);
     }
   }
 

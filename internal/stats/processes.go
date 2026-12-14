@@ -34,16 +34,12 @@ func groupProcesses(procs []rawProcess) MemoryDetail {
 		Apps:         []AppMemory{},
 		Unattributed: []ProcessMemory{},
 	}
-	byPID := make(map[int]int, len(procs))
-	directApp := make(map[int]string)
-	for i, p := range procs {
+	links := make(map[int]processLink, len(procs))
+	for _, p := range procs {
 		if p.pid <= 0 || p.memory == 0 {
 			continue
 		}
-		byPID[p.pid] = i
-		if app := outermostAppName(p.path); app != "" {
-			directApp[p.pid] = app
-		}
+		links[p.pid] = p.link()
 	}
 
 	appIndex := make(map[string]int)
@@ -56,7 +52,7 @@ func groupProcesses(procs []rawProcess) MemoryDetail {
 			Name:   executableName(p.path, p.name),
 			Memory: p.memory,
 		}
-		app := resolveApp(p.pid, procs, byPID, directApp)
+		app := resolveApp(p.pid, links)
 		if app == "" {
 			detail.Unattributed = append(detail.Unattributed, proc)
 			detail.UnattributedMemory += proc.Memory
@@ -86,7 +82,16 @@ func compareProcessMemory(a, b ProcessMemory) int {
 	return cmp.Or(cmp.Compare(b.Memory, a.Memory), cmp.Compare(a.PID, b.PID))
 }
 
-func resolveApp(pid int, procs []rawProcess, byPID map[int]int, directApp map[int]string) string {
+type processLink struct {
+	ppid, rpid int
+	app        string
+}
+
+func (p rawProcess) link() processLink {
+	return processLink{p.ppid, p.rpid, outermostAppName(p.path)}
+}
+
+func resolveApp(pid int, links map[int]processLink) string {
 	var seen [32]int
 	cur := pid
 	for i := range seen {
@@ -97,16 +102,15 @@ func resolveApp(pid int, procs []rawProcess, byPID map[int]int, directApp map[in
 			return ""
 		}
 		seen[i] = cur
-		if app := directApp[cur]; app != "" {
-			return app
-		}
-		index, ok := byPID[cur]
+		p, ok := links[cur]
 		if !ok {
 			return ""
 		}
-		p := procs[index]
+		if p.app != "" {
+			return p.app
+		}
 		if p.rpid > 1 && p.rpid != cur {
-			if app := directApp[p.rpid]; app != "" {
+			if app := links[p.rpid].app; app != "" {
 				return app
 			}
 		}

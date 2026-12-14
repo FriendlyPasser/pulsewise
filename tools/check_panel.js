@@ -145,6 +145,9 @@ async function checkOverviewPanel() {
   const el = id => elements.get(id);
 
   await flush();
+  assert.equal(el("diskRead").textContent, "–");
+  assert.equal(el("diskWrite").textContent, "–");
+  assert.equal(el("diskPeak").textContent, "–");
   assert.equal(el("diskValue").textContent, "75%");
   assert.equal(el("diskUsed").textContent, "750.0 GB");
   assert.equal(el("diskTotal").textContent, "1.00 TB");
@@ -487,6 +490,11 @@ async function checkLoadScroll(motionAPI = "modern") {
       cpu: { usage: at === 100000 ? 20 : 35, history: cpu.slice(-21) },
       gpu: { usage: 10, history: gpu.slice(-21) },
       network: { ...network.at(-1), history: network.slice(-21) },
+      diskIO: [
+        { age: 0, read: 2000, write: 4500000 },
+        { age: 1, read: 500, write: 15000 },
+        { age: 6, read: 800000, write: 3000 },
+      ],
       memory: {},
       disk: {},
     };
@@ -552,13 +560,20 @@ async function checkLoadScroll(motionAPI = "modern") {
   await flush();
   const pathBefore = get("cpuSpark", "d");
   const netPathBefore = get("netDownSpark", "d");
-  assert.equal(frames.size, 1, "CPU and GPU share a frame loop");
+  const diskPathBefore = get("diskWriteSpark", "d");
+  assert.match(diskPathBefore, /^M180.0,.*270.0,.*288.0,/, "keep five-second spacing from background sampling");
+  assert.equal(elements.get("diskRead").textContent, "2.0 KB/s");
+  assert.equal(elements.get("diskWrite").textContent, "4.5 MB/s");
+  assert.equal(elements.get("diskPeak").textContent, "800.0 KB/s", "disk peak uses its own viewport");
+  assert.equal(frames.size, 1, "CPU, GPU, disk and network share a frame loop");
   assert.equal(offset("cpuPlot"), 40.5);
   assert(scaleFactor() > 1 && scaleFactor() < 4, "scale eases in before the spike's spline enters the viewport");
   frame(500);
   assert.equal(offset("cpuPlot"), 31.5);
   assert.equal(offset("cpuPlot"), offset("gpuPlot"));
   assert.equal(offset("cpuPlot"), offset("netPlot"));
+  assert.equal(offset("cpuPlot"), offset("diskPlot"));
+  assert.equal(get("diskWriteSpark", "d"), diskPathBefore, "do not rebuild disk curves between polls");
   assert.equal(get("cpuSpark", "d"), pathBefore, "frames must not regenerate the curve");
   const enteringY = networkEdgeY(288);
   assert(enteringY >= 2, `entering network curve crosses the scale ceiling: y=${enteringY}`);
@@ -631,6 +646,8 @@ async function checkLoadScroll(motionAPI = "modern") {
   assert.equal(frames.size, 0);
   assert.equal(offset("cpuPlot"), 0);
   assert.equal(offset("gpuPlot"), 0);
+  assert.equal(offset("diskPlot"), 0);
+  assert.equal(elements.get("diskPeak").textContent, "4.5 MB/s");
   assert.equal(offset("netPlot"), 0);
   assert.equal((get("cpuSpark", "d").match(/M/g) || []).length, 2, "reduced motion must also keep the gap");
   const reducedPath = get("cpuSpark", "d");
@@ -980,6 +997,15 @@ async function checkDiskDetail() {
     fetch(url, opts) {
       const body = opts && opts.body ? JSON.parse(opts.body) : null;
       requests.push({ url, method: (opts && opts.method) || "GET", body });
+      if (url.startsWith("/api/disk/activity?window=")) {
+        const apps = [
+          { name: "Alpha", write: 4000, read: 8000, writeRate: 3000, readRate: 2000 },
+          { name: "Beta", write: 9000, read: 0, writeRate: 4000, readRate: 0 },
+        ];
+        for (const app of apps) app.processes = [{ ...app, pid: 120 }];
+        const history = [{ age: 0, write: 7000, read: 2000 }, { age: 5, write: 0, read: 0 }];
+        return Promise.resolve({ ok: true, json: async () => ({ available: true, seconds: 10, apps, history }) });
+      }
       if (url === "/api/disk") {
         diskFetches++;
         if (deferredDiskFetch) {
@@ -1017,7 +1043,7 @@ async function checkDiskDetail() {
       throw new Error("unexpected URL: " + url);
     },
     setInterval(cb, ms) {
-      assert.equal(ms, 300);
+      assert.ok(ms === 300 || ms === 1000);
       const id = nextTimerID++;
       timers.set(id, cb);
       return id;
@@ -1027,12 +1053,45 @@ async function checkDiskDetail() {
     },
   };
 
+  vm.runInNewContext(fs.readFileSync(path.join(assets, "activity.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(path.join(assets, "disk.js"), "utf8"), context);
   const el = id => elements.get(id);
 
   await flush();
   assert.equal(diskFetches, 1);
-  assert.equal(timers.size, 0, "idle state must not start a polling timer");
+  assert.equal(timers.size, 1);
+  assert.equal(el("filesPane").hidden, true);
+  assert.equal(el("ioWrite").textContent, "7 KB/s");
+  assert.equal(el("ioRead").textContent, "2 KB/s");
+  assert.match(el("ioWriteLine").getAttribute("d"), /^M480.*L440/);
+  const list = el("ioList");
+  const firstApp = () => list.children[0].children[0].children[0];
+  assert.equal(firstApp().children[0].children[1].textContent, "Beta");
+  assert.equal(firstApp().children[1].textContent, "9 KB");
+  list.children[0].children[0].click();
+  assert.equal(list.children[0].children[1].hidden, false);
+  assert.equal(list.children[0].children[1].children[0].children[0].children[1].textContent, "PID 120");
+  timers.values().next().value();
+  await flush();
+  assert.equal(list.children[0].children[1].hidden, false);
+  el("sortRead").click();
+  assert.equal(list.children.length, 1);
+  assert.equal(firstApp().children[0].children[1].textContent, "Alpha");
+  assert.equal(firstApp().children[1].textContent, "8 KB");
+  for (const key of ["1m", "1h", "24h", "5m"]) {
+    el("io" + key).click();
+    await flush();
+    assert.equal(requests.at(-1).url, "/api/disk/activity?window=" + key);
+    assert.equal(timers.size, 1);
+  }
+  doc.hidden = true;
+  for (const fn of docListeners.get("visibilitychange")) fn();
+  assert.equal(timers.size, 0);
+  doc.hidden = false;
+  el("filesTab").click();
+  await flush();
+  assert.equal(el("activityPane").hidden, true);
+  assert.equal(timers.size, 0, "idle scan must not run either poller");
   assert.equal(el("detailDiskUsage").textContent, "75%");
   assert.equal(el("scanRootInput").value, "/Users/demo/Downloads");
   assert.equal(el("chooseDirBtn").hidden, false);

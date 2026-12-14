@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -61,4 +62,53 @@ func BenchmarkMemoryDetail(b *testing.B) {
 	for b.Loop() {
 		sampler.MemoryDetail()
 	}
+}
+
+// BenchmarkDiskActivityPoll includes macOS process enumeration, rusage,
+// identity cache maintenance, and all three levels of history.
+func BenchmarkDiskActivityPoll(b *testing.B) {
+	t := newDiskTracker()
+	now := time.Duration(continuousNow())
+	t.tick(now)
+	if len(t.live) == 0 {
+		b.Fatal("no process counters")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		now += 5 * time.Second
+		t.tick(now)
+	}
+	b.ReportMetric(float64(len(t.live)), "processes")
+}
+
+// Simulate a full day of 5s polls: 400 processes, eight writers per
+// interval rotating through 80 PIDs, one process replaced per minute.
+// Report retained heap separately from the cost of a foreground query.
+func BenchmarkDiskActivityDay(b *testing.B) {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	t := fakeIO()
+	rows := make([]ioCounter, 400)
+	for i := range rows {
+		rows[i] = ioCounter{pid: 10 + i, start: 1}
+	}
+	for i := 0; i <= 24*60*12; i++ {
+		if i%12 == 0 {
+			idx := 1 + i/12%79
+			rows[idx].start = uint64(i + 1)
+			rows[idx].bytes = ioBytes{}
+		}
+		for j := range 8 {
+			rows[(8*i+j)%80].bytes.write += 4096
+		}
+		t.record(time.Hour+time.Duration(i)*5*time.Second, uint64(i+1), rows)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	b.ReportAllocs()
+	for b.Loop() {
+		t.detail(24*time.Hour, t.last)
+	}
+	b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/1024, "KiB-retained")
 }
