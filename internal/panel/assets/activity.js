@@ -10,16 +10,85 @@ function createDiskActivity($, el, size) {
   const rate = bytes => size(Math.round(bytes)) + "/s";
   const compare = (a, b) => b[sort] - a[sort] || a.name.localeCompare(b.name) || (a.pid || 0) - (b.pid || 0);
 
-  function chart(points) {
-    let peak = 1000;
-    for (const p of points) peak = Math.max(peak, p.read, p.write);
+  // Like the overview, the chart trails the newest sample by a fixed delay
+  // and slides between samples, so each one glides in instead of jumping.
+  const span = 60000, pxPerMs = 480 / span, delay = 2250, resetGap = 4000;
+  const scaleEase = 600, scaleMin = 1000;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let graph = null, clock = null, frame = null, lastFrame = 0;
+
+  function stopScroll() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    clock = null;
+  }
+
+  // Ease the scale toward a peak as it nears the window, and keep it while
+  // either of its segments is still visible.
+  function place(right, animate) {
+    const left = right - span;
+    let scale = scaleMin;
+    graph.times.forEach((at, i) => {
+      const start = graph.times[i + 1] ?? at, end = graph.times[i - 1] ?? at;
+      const distance = Math.max(left - end, start - right, 0);
+      if (distance && (!animate || distance >= scaleEase)) return;
+      const t = 1 - distance / scaleEase;
+      scale = Math.max(scale, scaleMin + (graph.peaks[i] - scaleMin) * t * t * (3 - 2 * t));
+    });
+    $("ioPlot").setAttribute("transform", "translate(" + ((graph.at - right) * pxPerMs).toFixed(3) +
+      " 63) scale(1 " + graph.reference / scale + ") translate(0 -63)");
+  }
+
+  function scroll(now) {
+    const right = Math.min(clock.at + Math.max(0, now - clock.now), graph.at);
+    place(right, true);
+    lastFrame = now;
+    if (right >= graph.at || frame !== null) return;
+    frame = requestAnimationFrame(next => {
+      frame = null;
+      if (document.hidden || next - lastFrame > resetGap) stopScroll();
+      else scroll(next);
+    });
+  }
+
+  function chart(d) {
+    const points = d && d.available ? d.history : [];
+    for (const key of ["Read", "Write"]) {
+      $("io" + key).textContent = points.length ? rate(points[0][key.toLowerCase()]) : "–";
+    }
+    if (!points.length) {
+      stopScroll();
+      graph = null;
+      $("ioReadLine").setAttribute("d", "");
+      $("ioWriteLine").setAttribute("d", "");
+      return;
+    }
+    const previous = graph;
+    if (previous && previous.at === d.at) return;
+    const times = points.map(p => d.at - p.age * 1000);
+    const peaks = points.map(p => Math.max(p.read, p.write));
+    graph = { at: d.at, times, peaks, reference: Math.max(scaleMin, ...peaks) };
     for (const key of ["Read", "Write"]) {
       const field = key.toLowerCase();
-      $("io" + key).textContent = points.length ? rate(points[0][field]) : "–";
-      const line = points.map((p, i) => (i ? "L" : "M") + (480 - p.age * 8).toFixed(1) +
-        " " + (63 - p[field] / peak * 61).toFixed(1)).join(" ");
-      $("io" + key + "Line").setAttribute("d", line);
+      $("io" + key + "Line").setAttribute("d", points.map((p, i) => (i ? "L" : "M") +
+        (480 + (times[i] - d.at) * pxPerMs).toFixed(1) + " " +
+        (63 - p[field] / graph.reference * 61).toFixed(1)).join(" "));
     }
+    if (motion.matches) {
+      stopScroll();
+      place(d.at, false);
+      return;
+    }
+    const now = performance.now();
+    const shown = clock && clock.at + Math.max(0, now - clock.now);
+    if (!clock || d.at < previous.at || d.at - previous.at > resetGap ||
+        Math.abs(d.at - delay - shown) > resetGap) {
+      clock = { at: d.at - delay, now };
+    } else if (shown > previous.at) {
+      // The curve ran out of samples and held; resume from where it stopped.
+      clock = { at: previous.at, now };
+    }
+    scroll(now);
   }
 
   function processes(row) {
@@ -107,12 +176,12 @@ function createDiskActivity($, el, size) {
       const next = await response.json();
       if (seq !== generation) return;
       data = next;
-      chart(data.available ? data.history : []);
+      chart(data);
       render();
     } catch (_) {
       if (seq !== generation) return;
       data = { available: false, apps: [] };
-      chart([]);
+      chart(null);
       render();
     } finally {
       if (seq === generation) loading = false;
@@ -120,6 +189,8 @@ function createDiskActivity($, el, size) {
   }
 
   function stop() {
+    stopScroll();
+    graph = null;
     generation++;
     loading = false;
     if (timer !== null) clearInterval(timer);
