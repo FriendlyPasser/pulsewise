@@ -104,67 +104,65 @@
         <span>{{.DiskUsed}} <span id="diskUsed">–</span> / <span id="diskTotal">–</span></span>
         <span>{{.DiskAvailable}} <span id="diskAvailable">–</span></span>
       </div>
-      <svg class="spark disk-spark" viewBox="0 0 288 32" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="diskWriteGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" class="grad-top io-write"/>
-            <stop offset="100%" class="grad-bottom"/>
-          </linearGradient>
-          <linearGradient id="diskReadGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" class="grad-top io-read"/>
-            <stop offset="100%" class="grad-bottom"/>
-          </linearGradient>
-        </defs>
-        <g id="diskPlot">
-          <g id="diskScale">
-            <path class="area-fill" id="diskReadArea" fill="url(#diskReadGrad)"/>
-            <path class="area-fill" id="diskWriteArea" fill="url(#diskWriteGrad)"/>
-            <path class="line io-read" id="diskReadSpark"/>
-            <path class="line io-write" id="diskWriteSpark"/>
+      <div class="rate-chart">
+        <svg class="spark disk-spark" viewBox="0 -12 288 44" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="diskWriteGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" class="grad-top io-write"/>
+              <stop offset="100%" class="grad-bottom"/>
+            </linearGradient>
+            <linearGradient id="diskReadGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" class="grad-top io-read"/>
+              <stop offset="100%" class="grad-bottom"/>
+            </linearGradient>
+          </defs>
+          <g id="diskPlot">
+            <g id="diskScale">
+              <path class="area-fill" id="diskReadArea" fill="url(#diskReadGrad)"/>
+              <path class="area-fill" id="diskWriteArea" fill="url(#diskWriteGrad)"/>
+              <path class="line io-read" id="diskReadSpark"/>
+              <path class="line io-write" id="diskWriteSpark"/>
+            </g>
           </g>
-        </g>
-      </svg>
-      <div class="net-details disk-rates">
-        <span class="legend-item io-write"><span class="dot" aria-hidden="true"></span>{{.IOWrite}} <strong id="diskWrite">–</strong></span>
-        <span class="legend-item io-read"><span class="dot" aria-hidden="true"></span>{{.IORead}} <strong id="diskRead">–</strong></span>
-        <span>{{.NetPeak}} <span id="diskPeak">–</span></span>
+        </svg>
+        <span class="peak">{{.NetPeak}} <span id="diskPeak">–</span></span>
+      </div>
+      <div class="rates">
+        <span class="legend-item"><span class="dot io-write" aria-hidden="true"></span>{{.IOWrite}} <strong id="diskWrite">–</strong></span>
+        <span class="legend-item"><span class="dot io-read" aria-hidden="true"></span>{{.IORead}} <strong id="diskRead">–</strong></span>
       </div>
     </div>
 
     <div class="metric net">
       <div class="head">
         <span class="label">{{.Network}}</span>
-        <span class="net-rates">
-          <span class="net-rate down" title="{{.NetDown}}"><span class="arrow" aria-hidden="true">↓</span><span id="netDown">–</span></span>
-          <span class="net-rate up" title="{{.NetUp}}"><span class="arrow" aria-hidden="true">↑</span><span id="netUp">–</span></span>
-        </span>
       </div>
-      <svg class="spark net-spark" viewBox="0 0 288 32" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="netDownGrad" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30">
-            <stop offset="0%" class="grad-top down"/>
-            <stop offset="100%" class="grad-bottom down"/>
-          </linearGradient>
-          <linearGradient id="netUpGrad" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30">
-            <stop offset="0%" class="grad-top up"/>
-            <stop offset="100%" class="grad-bottom up"/>
-          </linearGradient>
-        </defs>
-        <g id="netPlot">
-          <g id="netScale">
-            <path class="area-fill up" id="netUpArea" fill="url(#netUpGrad)"/>
-            <path class="area-fill down" id="netDownArea" fill="url(#netDownGrad)"/>
-            <path class="line up" id="netUpSpark"/>
-            <path class="line down" id="netDownSpark"/>
+      <div class="rate-chart">
+        <svg class="spark net-spark" viewBox="0 -12 288 44" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="netDownGrad" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30">
+              <stop offset="0%" class="grad-top down"/>
+              <stop offset="100%" class="grad-bottom down"/>
+            </linearGradient>
+            <linearGradient id="netUpGrad" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30">
+              <stop offset="0%" class="grad-top up"/>
+              <stop offset="100%" class="grad-bottom up"/>
+            </linearGradient>
+          </defs>
+          <g id="netPlot">
+            <g id="netScale">
+              <path class="area-fill up" id="netUpArea" fill="url(#netUpGrad)"/>
+              <path class="area-fill down" id="netDownArea" fill="url(#netDownGrad)"/>
+              <path class="line up" id="netUpSpark"/>
+              <path class="line down" id="netDownSpark"/>
+            </g>
           </g>
-        </g>
-      </svg>
-      <div class="net-details">
-        <span class="net-legend">
-          <span class="legend-item"><span class="dot down" aria-hidden="true"></span>{{.NetDown}}</span>
-          <span class="legend-item"><span class="dot up" aria-hidden="true"></span>{{.NetUp}}</span>
-        </span>
-        <span>{{.NetPeak}} <span id="netPeak">–</span></span>
+        </svg>
+        <span class="peak">{{.NetPeak}} <span id="netPeak">–</span></span>
+      </div>
+      <div class="rates">
+        <span class="legend-item"><span class="dot down" aria-hidden="true"></span>{{.NetDown}} <strong id="netDown">–</strong></span>
+        <span class="legend-item"><span class="dot up" aria-hidden="true"></span>{{.NetUp}} <strong id="netUp">–</strong></span>
       </div>
     </div>
   </section>
