@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"time"
 
 	"github.com/FriendlyPasser/pulsewise/internal/stats"
 )
@@ -34,16 +35,19 @@ type DiskUI interface {
 type SnapshotSource interface {
 	Latest() stats.Snapshot
 	MemoryDetail() stats.MemoryDetail
+	DiskActivity(time.Duration) stats.DiskActivity
+	DiskRates() []stats.IORate
 }
 
-// Handler serves the panel, memory detail, and disk large-file pages from
+// Handler serves the panel, memory detail, and disk detail pages from
 // embedded assets and their JSON API:
 //
 //	GET  /api/state        the latest sample
 //	GET  /api/memory       per-application memory breakdown
 //	POST /api/memory/open  opens the application memory detail window
 //	GET  /api/disk         system disk capacity, presets, and latest large-file scan
-//	POST /api/disk/open    opens the disk large-file detail window
+//	GET  /api/disk/activity?window=5m   recent per-application disk I/O
+//	POST /api/disk/open    opens the disk detail window
 //	POST /api/disk/scan    starts an on-demand large-file scan
 //	POST /api/disk/cancel  cancels the running large-file scan
 //	POST /api/disk/choose  opens a native directory picker (native host only)
@@ -77,7 +81,10 @@ func Handler(w Host, s SnapshotSource, d DiskScanner, u Updates, loc Locale) htt
 	mux.HandleFunc("GET /disk.html", serveHTML(diskHTML))
 	mux.Handle("/", http.FileServerFS(sub))
 	mux.HandleFunc("GET /api/state", func(rw http.ResponseWriter, _ *http.Request) {
-		writeJSON(rw, s.Latest())
+		writeJSON(rw, struct {
+			stats.Snapshot
+			DiskIO []stats.IORate `json:"diskIO"`
+		}{s.Latest(), s.DiskRates()})
 	})
 	mux.HandleFunc("GET /api/memory", func(rw http.ResponseWriter, _ *http.Request) {
 		writeJSON(rw, s.MemoryDetail())

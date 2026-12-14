@@ -12,15 +12,8 @@ package stats
 // launchd resolve back to the app responsible for spawning them when present.
 extern pid_t responsibility_get_pid_responsible_for_pid(pid_t pid) __attribute__((weak_import));
 
-static int read_proc_sample(pid_t pid, pid_t *ppid, pid_t *rpid,
-                            unsigned long long *footprint,
-                            char *name, int name_len,
-                            char *path, int path_len) {
-	struct rusage_info_v4 ru;
-	if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) != 0 || ru.ri_phys_footprint == 0) {
-		return -1;
-	}
-	*footprint = ru.ri_phys_footprint;
+static void read_proc_identity(pid_t pid, pid_t *ppid, pid_t *rpid,
+                               char *name, int name_len, char *path, int path_len) {
 	*ppid = 0;
 	*rpid = 0;
 	if (name_len > 0) name[0] = 0;
@@ -48,7 +41,7 @@ static int read_proc_sample(pid_t pid, pid_t *ppid, pid_t *rpid,
 			if (len > 0 && path[len - 1] != '/') {
 				// Go uses the executable basename instead of the process name.
 				if (name_len > 0) name[0] = 0;
-				return 0;
+				return;
 			}
 		}
 	}
@@ -58,7 +51,12 @@ static int read_proc_sample(pid_t pid, pid_t *ppid, pid_t *rpid,
 		strncpy(name, procname, (size_t)(name_len - 1));
 		name[name_len - 1] = 0;
 	}
-	return 0;
+}
+
+static uint64_t read_footprint(pid_t pid) {
+	struct rusage_info_v4 ru;
+	if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) != 0) return 0;
+	return ru.ri_phys_footprint;
 }
 */
 import "C"
@@ -84,32 +82,31 @@ func readProcesses() []rawProcess {
 		count = capPIDs
 	}
 
-	nameBuf := make([]byte, 256)
-	pathBuf := make([]byte, C.PROC_PIDPATHINFO_MAXSIZE)
+	identity := newIdentityReader()
 	out := make([]rawProcess, 0, count)
-	var ppid, rpid C.pid_t
-	var footprint C.ulonglong
 	for _, pid := range pids[:count] {
 		if pid <= 0 {
 			continue
 		}
-		if C.read_proc_sample(
-			pid, &ppid, &rpid, &footprint,
-			(*C.char)(unsafe.Pointer(&nameBuf[0])), C.int(len(nameBuf)),
-			(*C.char)(unsafe.Pointer(&pathBuf[0])), C.int(len(pathBuf)),
-		) != 0 {
-			continue
+		if footprint := C.read_footprint(pid); footprint > 0 {
+			p := identity(int(pid))
+			p.memory = uint64(footprint)
+			out = append(out, p)
 		}
-		out = append(out, rawProcess{
-			pid:    int(pid),
-			ppid:   int(ppid),
-			rpid:   int(rpid),
-			name:   cString(nameBuf),
-			path:   cString(pathBuf),
-			memory: uint64(footprint),
-		})
 	}
 	return out
+}
+
+func newIdentityReader() func(int) rawProcess {
+	nameBuf := make([]byte, 256)
+	pathBuf := make([]byte, C.PROC_PIDPATHINFO_MAXSIZE)
+	var ppid, rpid C.pid_t
+	return func(pid int) rawProcess {
+		C.read_proc_identity(C.pid_t(pid), &ppid, &rpid,
+			(*C.char)(unsafe.Pointer(&nameBuf[0])), C.int(len(nameBuf)),
+			(*C.char)(unsafe.Pointer(&pathBuf[0])), C.int(len(pathBuf)))
+		return rawProcess{pid: pid, ppid: int(ppid), rpid: int(rpid), name: cString(nameBuf), path: cString(pathBuf)}
+	}
 }
 
 func cString(buf []byte) string {

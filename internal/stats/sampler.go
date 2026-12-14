@@ -16,6 +16,7 @@ const loadHistoryLen = HistoryLen + 4
 // Sampler owns the latest snapshot and history. Run has one caller; Latest and
 // Subscribe are safe from any goroutine and return independently owned slices.
 type Sampler struct {
+	io         *diskTracker
 	interval   time.Duration
 	read       func() Snapshot
 	readDetail func() MemoryDetail
@@ -28,6 +29,8 @@ type Sampler struct {
 func NewSampler(interval time.Duration) *Sampler {
 	s := newSampler(interval, newSystemReader())
 	s.readDetail = ReadMemoryDetail
+	s.io = newDiskTracker()
+	s.io.tick(time.Duration(continuousNow()))
 	return s
 }
 
@@ -78,6 +81,9 @@ func (s *Sampler) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			s.sample()
+			if s.io != nil {
+				s.io.tick(time.Duration(continuousNow()))
+			}
 		}
 	}
 }

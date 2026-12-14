@@ -7,6 +7,7 @@ go vet -mod=readonly ./...
 node --check internal/panel/assets/app.js
 node --check internal/panel/assets/memory.js
 node --check internal/panel/assets/disk.js
+node --check internal/panel/assets/activity.js
 node tools/check_panel.js
 
 check_dir=$(mktemp -d "${TMPDIR:-/tmp}/pulsewise-check.XXXXXX")
