@@ -24,8 +24,8 @@ RUN=$(mktemp -d "${TMPDIR:-/tmp}/pulsewise-verify-$RUN_ID.XXXX")   # scratch, de
 EV=.audit/verify-pulsewise/$RUN_ID                                   # evidence, kept by cleanup
 mkdir -p "$EV"
 echo "$RUN" > "$EV/run-dir.txt"
-"$SK/scripts/web.sh" launch "$RUN" | tee "$EV/launch.txt"
-URL=$("$SK/scripts/web.sh" url "$RUN")
+"$SK/helpers/web.sh" launch "$RUN" | tee "$EV/launch.txt"
+URL=$("$SK/helpers/web.sh" url "$RUN")
 ```
 
 - `launch` refuses non-macOS (exit 3), builds `bin/pulsewise` with `go build -mod=readonly -o bin/pulsewise .`, starts `bin/pulsewise -web 127.0.0.1:0` with `HOME` pointed at the run's scratch dir, and records the pid, URL and commit in `$RUN`.
@@ -39,7 +39,7 @@ Teardown is in Cleanup.
 ## Doctor
 
 ```sh
-"$SK/scripts/web.sh" doctor "$RUN" | tee "$EV/doctor.txt"
+"$SK/helpers/web.sh" doctor "$RUN" | tee "$EV/doctor.txt"
 ```
 
 Read-only. It checks: the recorded pid is alive and is a `pulsewise ... -web` process, the port is owned by that pid (`lsof`, or `ss` where `lsof` is missing), `HEAD` still equals the commit the binary was built from, and `/api/state`, `/api/memory`, `/api/disk`, `/api/disk/activity?window=5m`, `/api/update`, `/`, `/memory`, `/disk` answer 200. It prints `doctor: OK <url>` and exits 0, or `doctor: NOT OK` and exits 1. Run it first whenever anything looks off. Never drive an instance this run did not launch.
@@ -49,7 +49,7 @@ Read-only. It checks: the recorded pid is alive and is a `pulsewise ... -web` pr
 Browser driver (headless Chrome over DevTools; needs Node 22+ and Chrome/Chromium, or `CHROME=/path/to/browser`):
 
 ```sh
-node "$SK/scripts/drive.mjs" "$URL" /disk "$EV" disk-activity 'click=#sortRead' 'text=#ioList'
+node "$SK/helpers/drive.mjs" "$URL" /disk "$EV" disk-activity 'click=#sortRead' 'text=#ioList'
 ```
 
 Arguments: base URL, page path (`/`, `/memory`, `/disk`), evidence dir, artifact name, then steps: `wait=<css>`, `click=<css>`, `fill=<css>=<value>`, `press=<css>=<key>`, `text=<css>`, `sleep=<ms>`, `shot=<label>`. It writes `<name>.png`, `<name>.txt` (visible text) and `<name>.json` (steps, console errors, failed HTTP responses). It exits 1 if the page did not load or a step failed. The viewport is 340x760 for `/` (the panel width in `internal/gui/app.go`) and 760x700 for detail pages.
@@ -96,7 +96,7 @@ Proof standards:
 ## Cleanup
 
 ```sh
-"$SK/scripts/web.sh" cleanup "$RUN"
+"$SK/helpers/web.sh" cleanup "$RUN"
 ls "$EV"          # evidence must still be here
 curl -fsS "$URL/api/state" && echo "still up: investigate" || echo "instance stopped"
 ```
@@ -107,7 +107,7 @@ curl -fsS "$URL/api/state" && echo "still up: investigate" || echo "instance sto
 
 | Script | Invocation |
 | --- | --- |
-| `$SK/scripts/web.sh` | `web.sh launch \| doctor \| url \| cleanup <run-dir>` |
-| `$SK/scripts/drive.mjs` | `node drive.mjs <base-url> <path> <evidence-dir> <name> [step ...]` |
+| `$SK/helpers/web.sh` | `web.sh launch \| doctor \| url \| cleanup <run-dir>` |
+| `$SK/helpers/drive.mjs` | `node drive.mjs <base-url> <path> <evidence-dir> <name> [step ...]` |
 
 Both are executable. `web.sh` with no arguments prints its usage.

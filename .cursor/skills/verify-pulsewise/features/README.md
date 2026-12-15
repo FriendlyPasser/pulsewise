@@ -5,14 +5,14 @@ This directory is the maintained source for verifying Pulsewise's user-facing be
 ## Baseline preconditions
 
 - macOS. On any other OS the app does not build; only `node tools/check_panel.js` runs, and it is not an app run.
-- Launch the browser host with `$SK/scripts/web.sh launch "$RUN"` and set `URL` as SKILL.md shows.
-- `$SK/scripts/web.sh doctor "$RUN"` prints `doctor: OK`.
+- Launch the browser host with `$SK/helpers/web.sh launch "$RUN"` and set `URL` as SKILL.md shows.
+- `$SK/helpers/web.sh doctor "$RUN"` prints `doctor: OK`.
 - Evidence goes to `$EV` (`.audit/verify-pulsewise/<run-id>/`).
 - Never drive an instance this verification run did not start. Never start the native app while the user's own Pulsewise runs.
 
 ## Driving conventions
 
-- Drive pages with `node "$SK/scripts/drive.mjs" "$URL" <path> "$EV" <name> [steps...]`.
+- Drive pages with `node "$SK/helpers/drive.mjs" "$URL" <path> "$EV" <name> [steps...]`.
 - Use the element ids listed in each recipe; they come from `internal/panel/assets/*.html`.
 - Labels differ by language: the browser host picks zh-CN or English from macOS preferred languages. Assert ids and numbers, or accept both labels (each recipe lists them).
 - Pages poll once a second while visible. Use `wait=` on the element that changes, not a fixed sleep, except where a recipe says otherwise.

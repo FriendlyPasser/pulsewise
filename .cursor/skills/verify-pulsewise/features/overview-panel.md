@@ -22,12 +22,12 @@ Preconditions:
 
 - Baseline preconditions from README.md hold; `doctor` prints OK.
 
-- **Open panel.** Run `node "$SK/scripts/drive.mjs" "$URL" / "$EV" overview 'text=#cpuValue' 'text=#gpuValue' 'text=#memUsed' 'text=#diskValue' 'text=#netDown' 'text=#netUp'`. `overview.txt` shows the Pulsewise header and the sections CPU, GPU, Memory/内存, Disk/硬盘 and Network/网络. Each `text` line in `overview.json` is a value, not `–` (GPU shows `–` only when `gpu.usage` is -1).
+- **Open panel.** Run `node "$SK/helpers/drive.mjs" "$URL" / "$EV" overview 'text=#cpuValue' 'text=#gpuValue' 'text=#memUsed' 'text=#diskValue' 'text=#netDown' 'text=#netUp'`. `overview.txt` shows the Pulsewise header and the sections CPU, GPU, Memory/内存, Disk/硬盘 and Network/网络. Each `text` line in `overview.json` is a value, not `–` (GPU shows `–` only when `gpu.usage` is -1).
 - **Live refresh.** Run `curl -fsS "$URL/api/state" > "$EV/state-1.json"; sleep 2; curl -fsS "$URL/api/state" > "$EV/state-2.json"`. `at` in `state-2.json` is greater than in `state-1.json`, and `loadHistoryAt` is strictly increasing with at most 21 entries.
 - **Cross-check readings.** Compare `overview.txt` with `state-2.json`: CPU percent is `round(cpu.usage)`, memory used is `memory.used / 2^30` to one decimal.
 - **Disk capacity.** In `state-2.json`, `disk.total > 0` and `disk.used == disk.total - disk.available`. Compare with `python3 -c 'import os; s=os.statvfs("/System/Volumes/Data" if os.path.exists("/System/Volumes/Data") else "/"); print(s.f_blocks*s.f_frsize)'`; totals must be equal.
 - **Charts.** Check that `cpu.history`, `gpu.history` and `network.history` in `state-2.json` are non-empty, and that `overview.png` shows the charts drawn.
-- **Quit.** Do this last. Run `node "$SK/scripts/drive.mjs" "$URL" / "$EV" overview-quit 'shot=before' 'click=#quit'`. The browser host shuts down: `kill -0 "$(cat "$RUN/pid")"` fails. Relaunch before driving anything else.
+- **Quit.** Do this last. Run `node "$SK/helpers/drive.mjs" "$URL" / "$EV" overview-quit 'shot=before' 'click=#quit'`. The browser host shuts down: `kill -0 "$(cat "$RUN/pid")"` fails. Relaunch before driving anything else.
 
 ## Gotchas
 

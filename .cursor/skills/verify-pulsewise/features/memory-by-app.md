@@ -22,11 +22,11 @@ Preconditions:
 
 - Baseline preconditions from README.md hold; `doctor` prints OK.
 
-- **Open page.** Run `node "$SK/scripts/drive.mjs" "$URL" /memory "$EV" memory 'wait=#appList button.app-row' 'text=#appCount'`. `memory.txt` shows the heading and the Applications / 应用占用 list.
+- **Open page.** Run `node "$SK/helpers/drive.mjs" "$URL" /memory "$EV" memory 'wait=#appList button.app-row' 'text=#appCount'`. `memory.txt` shows the heading and the Applications / 应用占用 list.
 - **Cross-check ranking.** Run `curl -fsS "$URL/api/memory" > "$EV/api-memory.json"`. `apps` is sorted by `memory` descending, each app has at least one process, and process memories sum to the app memory. The first app name in `api-memory.json` appears first in `memory.txt`, and the `text=#appCount` line equals the number of apps.
-- **Expand an app.** Run `node "$SK/scripts/drive.mjs" "$URL" /memory "$EV" memory-expand 'wait=#appList button.app-row' 'shot=collapsed' 'click=#appList button.app-row' 'wait=#appList .app-item.expanded .proc-row'`. `memory-expand.txt` shows process rows with `PID <n>` under the first app.
-- **Unattributed group.** If `api-memory.json` has a non-empty `unattributed`, run `node "$SK/scripts/drive.mjs" "$URL" /memory "$EV" memory-unattr 'click=#unattributedToggle' 'wait=#unattributedList .proc-row'`. Otherwise record `memory-unattributed` as not exercised: no unattributed processes on this machine.
-- **Sidebar.** Run `node "$SK/scripts/drive.mjs" "$URL" /memory "$EV" memory-nav 'click=nav.detail-nav a[href="disk.html"]' 'wait=#activityTab'`. The disk page loads with Disk Activity selected.
+- **Expand an app.** Run `node "$SK/helpers/drive.mjs" "$URL" /memory "$EV" memory-expand 'wait=#appList button.app-row' 'shot=collapsed' 'click=#appList button.app-row' 'wait=#appList .app-item.expanded .proc-row'`. `memory-expand.txt` shows process rows with `PID <n>` under the first app.
+- **Unattributed group.** If `api-memory.json` has a non-empty `unattributed`, run `node "$SK/helpers/drive.mjs" "$URL" /memory "$EV" memory-unattr 'click=#unattributedToggle' 'wait=#unattributedList .proc-row'`. Otherwise record `memory-unattributed` as not exercised: no unattributed processes on this machine.
+- **Sidebar.** Run `node "$SK/helpers/drive.mjs" "$URL" /memory "$EV" memory-nav 'click=nav.detail-nav a[href="disk.html"]' 'wait=#activityTab'`. The disk page loads with Disk Activity selected.
 
 ## Gotchas
 
