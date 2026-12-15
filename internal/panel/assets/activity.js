@@ -1,8 +1,9 @@
 // The disk page owns visibility. Only a visible activity pane renews the
 // sampler's one-second mode, and a slow request cannot queue more polls.
-function createDiskActivity($, el, size) {
+function createDiskActivity() {
   "use strict";
-  const zh = document.documentElement.lang.startsWith("zh");
+  const { $, diskSize: size, appRow, processes } = panelUI;
+  const zh = panelUI.zh();
   const windows = { "1m": 60, "5m": 300, "1h": 3600, "24h": 86400 };
   let period = "5m", sort = "write", timer = null, generation = 0;
   let data = null, loading = false;
@@ -91,44 +92,7 @@ function createDiskActivity($, el, size) {
     scroll(now);
   }
 
-  function processes(row) {
-    row.list.textContent = "";
-    for (const p of row.procs) {
-      const line = el("div", "proc-row io-cols");
-      const info = el("span", "proc-info");
-      info.appendChild(el("span", "proc-name", p.name)).title = p.name;
-      info.appendChild(el("span", "proc-pid", "PID " + p.pid));
-      line.appendChild(info);
-      line.appendChild(el("span", "", size(p[sort])));
-      line.appendChild(el("span", "proc-mem", rate(p[sort + "Rate"])));
-      row.list.appendChild(line);
-    }
-  }
-
-  // Keep the button and its expanded state when an app changes rank.
-  function newRow(name) {
-    const item = el("div", "app-item");
-    const button = item.appendChild(el("button", "app-row"));
-    const cols = button.appendChild(el("span", "io-cols"));
-    const main = cols.appendChild(el("span", "app-main"));
-    const chevron = main.appendChild(el("span", "row-chevron", "›"));
-    chevron.setAttribute("aria-hidden", "true");
-    main.appendChild(el("span", "app-name", name || (zh ? "其他进程" : "Other processes"))).title = name;
-    const total = cols.appendChild(el("span", "app-mem"));
-    const speed = cols.appendChild(el("span", "section-meta"));
-    const fill = button.appendChild(el("span", "app-bar")).appendChild(el("span", "app-bar-fill"));
-    const list = item.appendChild(el("div", "proc-list"));
-    const row = { item, button, chevron, total, speed, fill, list, procs: [] };
-    list.hidden = true;
-    button.setAttribute("aria-expanded", "false");
-    button.addEventListener("click", () => {
-      list.hidden = !list.hidden;
-      if (!list.hidden) processes(row);
-      item.classList.toggle("expanded", !list.hidden);
-      button.setAttribute("aria-expanded", String(!list.hidden));
-    });
-    return row;
-  }
+  const expand = row => processes(row.list, row.procs, sort, compare);
 
   function render() {
     const container = $("ioList");
@@ -140,15 +104,15 @@ function createDiskActivity($, el, size) {
       rows.delete(name);
     }
     apps.forEach((app, i) => {
-      if (!rows.has(app.name)) rows.set(app.name, newRow(app.name));
+      if (!rows.has(app.name)) rows.set(app.name, appRow(app.name, expand, true));
       const row = rows.get(app.name);
       row.total.textContent = size(app[sort]);
       row.speed.textContent = rate(app[sort + "Rate"]);
       row.fill.style.width = (app[sort] / apps[0][sort] * 100).toFixed(2) + "%";
-      row.procs = (app.processes || []).filter(p => p[sort] > 0).sort(compare);
-      row.button.disabled = !row.procs.length;
+      row.procs = app.processes || [];
+      row.button.disabled = !row.procs.some(p => p[sort] > 0);
       row.chevron.textContent = row.button.disabled ? "" : "›";
-      if (!row.list.hidden) processes(row);
+      if (!row.list.hidden) expand(row);
       if (container.children[i] !== row.item) container.insertBefore(row.item, container.children[i] || null);
     });
     const empty = $("ioEmpty");

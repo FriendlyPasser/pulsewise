@@ -2,8 +2,11 @@ package gui
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"image/png"
 	"math/bits"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/FriendlyPasser/pulsewise/internal/panel"
@@ -27,6 +30,7 @@ func TestTooltipShowsDiskCapacity(t *testing.T) {
 }
 
 func TestTrayPNG(t *testing.T) {
+	trayPNG := newTrayRenderer()
 	snap := stats.Snapshot{CPU: stats.CPU{Usage: 23}, GPU: stats.GPU{Usage: 41}, Memory: stats.Memory{Total: 100, Used: 62}}
 	bars, _ := trayPresentation(snap, showCPU|showGPU|showMemory, panel.LocaleEn)
 	img, err := png.Decode(bytes.NewReader(trayPNG(bars)))
@@ -45,6 +49,7 @@ func TestTrayPNG(t *testing.T) {
 }
 
 func TestTrayPresentationFollowsSelection(t *testing.T) {
+	trayPNG := newTrayRenderer()
 	snap := stats.Snapshot{
 		CPU: stats.CPU{Usage: 23}, GPU: stats.GPU{Usage: 41},
 		Memory: stats.Memory{Total: 100, Used: 62},
@@ -85,6 +90,7 @@ func TestTrayPresentationFollowsSelection(t *testing.T) {
 }
 
 func TestTrayBarsChangeOnlyWhenPixelsWould(t *testing.T) {
+	trayPNG := newTrayRenderer()
 	bars := func(cpu float64) trayBars {
 		b, _ := trayPresentation(stats.Snapshot{CPU: stats.CPU{Usage: cpu}}, showCPU, panel.LocaleEn)
 		return b
@@ -104,5 +110,58 @@ func TestTrayBarsChangeOnlyWhenPixelsWould(t *testing.T) {
 	}
 	if !bytes.Equal(trayPNG(bars(49)), trayPNG(bars(49.5))) {
 		t.Fatal("equal bars must draw the same pixels")
+	}
+}
+
+// Cover every bar position and half-pixel height, independent of PNG compression.
+func TestTrayPixels(t *testing.T) {
+	trayPNG := newTrayRenderer()
+	h := sha256.New()
+	for n := 1; n <= 4; n++ {
+		for level := int(barLevel(0)); level <= int(barLevel(100)); level++ {
+			bars := trayBars{n: n}
+			for i := range n {
+				bars.level[i] = uint8(level)
+			}
+			img, err := png.Decode(bytes.NewReader(trayPNG(bars)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for y := range trayCanvas {
+				for x := range trayCanvas {
+					_, _, _, a := img.At(x, y).RGBA()
+					h.Write([]byte{byte(a >> 8)})
+				}
+			}
+		}
+	}
+	if got := fmt.Sprintf("%x", h.Sum(nil)); got != "90b9a2d5801ec1b666a6a1be75b12f44cadeea4926faad6a4835cae573e994d9" {
+		t.Fatalf("alpha digest: %s", got)
+	}
+}
+
+// Prepare the default tray icon and tooltip, including the host's skip
+// for consecutive identical bars. Excludes Wails and native display time.
+func BenchmarkTrayRefresh(b *testing.B) {
+	for _, name := range []string{"Recurring", "Random"} {
+		b.Run(name, func(b *testing.B) {
+			trayPNG := newTrayRenderer()
+			rng := rand.New(rand.NewPCG(1, 2))
+			s := stats.Snapshot{GPU: stats.GPU{Usage: 12}, Memory: stats.Memory{Used: 60, Total: 100}}
+			var shown trayBars
+			b.ReportAllocs()
+			for b.Loop() {
+				s.CPU.Usage = rng.Float64() * 100
+				if name == "Random" {
+					s.GPU.Usage = rng.Float64() * 100
+					s.Memory.Used = uint64(rng.IntN(101))
+				}
+				bars, _ := trayPresentation(s, defaultTrayMetrics, panel.LocaleEn)
+				if bars != shown {
+					trayPNG(bars)
+					shown = bars
+				}
+			}
+		})
 	}
 }

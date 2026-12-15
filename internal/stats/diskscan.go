@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
@@ -138,11 +139,6 @@ func DefaultDiskScopes(home string) (defaultRoot string, presets []DiskScopePres
 			presets = append(presets, c)
 		}
 	}
-	for _, p := range presets {
-		if p.ID == "downloads" {
-			return p.Path, presets
-		}
-	}
 	if len(presets) > 0 {
 		return presets[0].Path, presets
 	}
@@ -166,11 +162,7 @@ func ResolveScanRoot(raw, defaultRoot, home string) (string, error) {
 				return "", ErrInvalidScanRoot
 			}
 		}
-		if p == "~" {
-			p = home
-		} else {
-			p = filepath.Join(home, p[2:])
-		}
+		p = filepath.Join(home, p[1:])
 	}
 	if !filepath.IsAbs(p) {
 		return "", ErrInvalidScanRoot
@@ -241,23 +233,18 @@ func (s *DiskScanner) clonedStatusLocked() DiskScanStatus {
 	if st.State == DiskScanScanning && !s.startedTime.IsZero() {
 		st.ElapsedMs = max(time.Since(s.startedTime).Milliseconds(), 0)
 	}
-	if st.Files == nil {
-		st.Files = []DiskFile{}
-	} else {
-		st.Files = slices.Clone(st.Files)
-	}
-	if st.SkippedSamples == nil {
-		st.SkippedSamples = []string{}
-	} else {
-		st.SkippedSamples = slices.Clone(st.SkippedSamples)
-	}
+	st.Files = append([]DiskFile{}, st.Files...)
+	st.SkippedSamples = append([]string{}, st.SkippedSamples...)
 	return st
 }
 
 // Start validates root, supersedes any active scan, and starts scanning
 // asynchronously. Validation failures preserve the previous scan status.
 func (s *DiskScanner) Start(root string) (DiskScanStatus, error) {
-	defaultRoot, _ := s.DefaultScopes()
+	var defaultRoot string
+	if strings.TrimSpace(root) == "" {
+		defaultRoot, _ = s.DefaultScopes()
+	}
 	cleanRoot, err := ResolveScanRoot(root, defaultRoot, s.home)
 	if err != nil {
 		return s.Status(), err
@@ -294,18 +281,21 @@ func (s *DiskScanner) Cancel() DiskScanStatus {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.status.State != DiskScanScanning {
-		return s.clonedStatusLocked()
+	if s.status.State == DiskScanScanning {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		s.finishLocked(DiskScanCancelled, now)
 	}
-	if s.cancel != nil {
-		s.cancel()
-		s.cancel = nil
-	}
-	s.status.State = DiskScanCancelled
+	return s.clonedStatusLocked()
+}
+
+func (s *DiskScanner) finishLocked(state DiskScanState, now time.Time) {
+	s.cancel = nil
+	s.status.State = state
 	s.status.FinishedAt = now.UnixMilli()
 	s.status.ElapsedMs = max(now.Sub(s.startedTime).Milliseconds(), 0)
-	s.status.Incomplete = true
-	return s.clonedStatusLocked()
+	s.status.Incomplete = state != DiskScanCompleted || s.status.SkippedDirs > 0
 }
 
 // Remove drops path from a finished scan's results after the file left the
@@ -342,12 +332,7 @@ func IsProtectedPath(path string) bool {
 			return true
 		}
 	}
-	for dir := filepath.Dir(clean); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
-		if strings.HasSuffix(filepath.Base(dir), ".app") {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(clean, ".app/")
 }
 
 func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc, gen uint64, root string) {
@@ -356,290 +341,182 @@ func (s *DiskScanner) runScan(ctx context.Context, scanCancel context.CancelFunc
 
 func (s *DiskScanner) runScanWithReader(ctx context.Context, scanCancel context.CancelFunc, gen uint64, root string, readDir func(context.Context, string) (scanDirectory, error)) {
 	defer scanCancel()
-
-	rootInfo, err := os.Stat(root)
-	if err != nil {
-		if ctx.Err() != nil {
-			s.markAppCancelled(gen)
-			return
-		}
-		s.markError(gen, root, err)
-		return
-	}
-	rootDev, hasDev := statDevice(rootInfo)
-
-	dirs := []string{root}
 	top := make(diskFileHeap, 0, s.limit)
-	var seenInodes map[fileInode]struct{}
-	var scannedFiles, scannedDirs, skippedDirs, qualifying int
-	var scannedBytes uint64
-	skippedSamples := make([]string, 0, maxSkippedDirSamples)
-	lastFlush := time.Now()
-	sinceFlush := 0
-
-	flushProgress := func() {
-		now := time.Now()
-		ranked := top.sortedCopy()
+	progress := DiskScanStatus{ID: gen, Root: root, Limit: s.limit}
+	var changed bool
+	publish := func(state DiskScanState, err error) {
+		if changed {
+			progress.Files = slices.Clone(top)
+			slices.SortFunc(progress.Files, compareFiles)
+			changed = false
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.status.ID != gen || s.status.State != DiskScanScanning {
 			return
 		}
-		s.status.ElapsedMs = max(now.Sub(s.startedTime).Milliseconds(), 0)
-		s.status.ScannedFiles = scannedFiles
-		s.status.ScannedDirs = scannedDirs
-		s.status.ScannedBytes = scannedBytes
-		s.status.SkippedDirs = skippedDirs
-		s.status.SkippedSamples = slices.Clone(skippedSamples)
-		s.status.Incomplete = skippedDirs > 0
-		s.status.Truncated = qualifying > s.limit
-		s.status.Files = ranked
-	}
-
-	recordSkipped := func(dir string) {
-		skippedDirs++
-		if len(skippedSamples) < maxSkippedDirSamples {
-			skippedSamples = append(skippedSamples, dir)
+		progress.StartedAt, progress.State = s.status.StartedAt, state
+		s.status = progress
+		if err != nil {
+			s.status.Error = err.Error()
+		}
+		if state != DiskScanScanning {
+			s.finishLocked(state, time.Now())
 		}
 	}
-
-	maybeFlush := func() {
-		sinceFlush++
-		if sinceFlush >= progressFlushBatchSize || time.Since(lastFlush) >= progressFlushInterval {
-			flushProgress()
-			sinceFlush = 0
-			lastFlush = time.Now()
+	skip := func(dir string) {
+		progress.Incomplete = true
+		progress.SkippedDirs++
+		// Published snapshots only read the prefix already appended.
+		if len(progress.SkippedSamples) < maxSkippedDirSamples {
+			progress.SkippedSamples = append(progress.SkippedSamples, dir)
 		}
 	}
-
-	for len(dirs) > 0 {
+	fail := func(err error) {
 		if ctx.Err() != nil {
-			s.markAppCancelled(gen)
+			publish(DiskScanCancelled, nil)
 			return
 		}
+		skip(root)
+		publish(DiskScanError, err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		fail(err)
+		return
+	}
+	rootDev, hasDev := statDevice(info)
+	dirs := []string{root}
+	seen := make(map[fileInode]bool)
+	lastFlush := time.Now()
+	pending := 0
+	checkpoint := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		pending++
+		if pending >= progressFlushBatchSize || time.Since(lastFlush) >= progressFlushInterval {
+			publish(DiskScanScanning, nil)
+			pending = 0
+			lastFlush = time.Now()
+		}
+		return true
+	}
+
+	for len(dirs) > 0 && checkpoint() {
 		last := len(dirs) - 1
 		dir := dirs[last]
 		dirs = dirs[:last]
-
 		entries, err := readDir(ctx, dir)
 		if err != nil {
-			if ctx.Err() != nil {
-				s.markAppCancelled(gen)
+			if dir == root || ctx.Err() != nil {
+				fail(err)
 				return
 			}
-			if dir == root {
-				s.markError(gen, root, err)
-				return
-			}
-			recordSkipped(dir)
-			maybeFlush()
+			skip(dir)
 			continue
 		}
-		scannedDirs++
-		maybeFlush()
-
+		progress.ScannedDirs++
+		// Directory paths are clean and both readers supply a single basename.
+		prefix := strings.TrimSuffix(dir, "/") + "/"
 		for i := range len(entries.legacy) + len(entries.bulk) {
-			if ctx.Err() != nil {
-				s.markAppCancelled(gen)
+			if !checkpoint() {
+				publish(DiskScanCancelled, nil)
 				return
 			}
 			entry, raw := entries.entry(i)
-			if entry.mode&os.ModeSymlink != 0 {
-				maybeFlush()
-				continue
-			}
 			if !entry.mode.IsDir() && !entry.mode.IsRegular() {
-				maybeFlush()
 				continue
 			}
-			var childPath string
-			if !entry.singleLink {
-				childPath = filepath.Join(dir, entry.name)
-			}
-			if entry.mode.IsDir() {
-				// Avoid scanning the firmlinked Data volume twice when scanning "/".
-				if root == "/" && childPath == "/System/Volumes/Data" {
-					maybeFlush()
-					continue
-				}
-				info, err := scanEntryInfo(raw, childPath)
-				if err != nil {
-					if !errors.Is(err, os.ErrNotExist) {
-						recordSkipped(childPath)
-					}
-					maybeFlush()
-					continue
-				}
-				if info.Mode()&os.ModeSymlink != 0 {
-					maybeFlush()
-					continue
-				}
-				if hasDev {
-					if childDev, ok := statDevice(info); ok && childDev != rootDev {
-						maybeFlush()
-						continue
-					}
-				}
-				dirs = append(dirs, childPath)
-				maybeFlush()
-				continue
-			}
+
 			fs := regularFileStat{Allocated: entry.allocated, Logical: entry.logical, Nlink: 1}
 			if !entry.singleLink {
-				info, err := scanEntryInfo(raw, childPath)
-				if err != nil || info.Mode()&os.ModeSymlink != 0 {
-					maybeFlush()
+				path := prefix + entry.name
+				info, err := scanEntryInfo(raw, path)
+				if err != nil {
+					if entry.mode.IsDir() && !errors.Is(err, os.ErrNotExist) {
+						skip(path)
+					}
 					continue
 				}
 				if info.IsDir() {
-					if root == "/" && childPath == "/System/Volumes/Data" {
-						maybeFlush()
+					// Do not traverse the firmlinked Data volume twice or cross mounts.
+					dev, ok := statDevice(info)
+					if root == "/" && path == "/System/Volumes/Data" || hasDev && ok && dev != rootDev {
 						continue
 					}
-					if hasDev {
-						if childDev, ok := statDevice(info); ok && childDev != rootDev {
-							maybeFlush()
-							continue
-						}
-					}
-					dirs = append(dirs, childPath)
-					maybeFlush()
+					dirs = append(dirs, path)
 					continue
 				}
 				if !info.Mode().IsRegular() {
-					maybeFlush()
 					continue
 				}
 				var ok bool
 				fs, ok = statRegularFile(info)
 				if !ok {
-					maybeFlush()
 					continue
 				}
 			}
 
-			scannedFiles++
-			if fs.Allocated > 0 {
-				dup := false
-				if fs.Nlink > 1 {
-					if seenInodes == nil {
-						seenInodes = make(map[fileInode]struct{})
-					}
-					inode := fileInode{dev: fs.Dev, ino: fs.Ino}
-					if _, seen := seenInodes[inode]; seen {
-						dup = true
-					} else {
-						seenInodes[inode] = struct{}{}
-					}
+			progress.ScannedFiles++
+			if fs.Allocated == 0 {
+				continue
+			}
+			if fs.Nlink > 1 {
+				inode := fileInode{fs.Dev, fs.Ino}
+				if seen[inode] {
+					continue
 				}
-				if !dup {
-					scannedBytes += fs.Allocated
-					qualifying++
-					if childPath == "" {
-						if len(top) == s.limit {
-							cutoff := top[0]
-							if fs.Allocated < cutoff.Size ||
-								fs.Allocated == cutoff.Size && (fs.Logical < cutoff.LogicalSize ||
-									fs.Logical == cutoff.LogicalSize && cutoff.Dir == dir && entry.name >= cutoff.Name) {
-								maybeFlush()
-								continue
-							}
-						}
-						childPath = filepath.Join(dir, entry.name)
-					}
-					candidate := DiskFile{
-						Name:        entry.name,
-						Dir:         dir,
-						Path:        childPath,
-						Size:        fs.Allocated,
-						LogicalSize: fs.Logical,
-					}
-					if len(top) < s.limit {
-						candidate.Protected = IsProtectedPath(childPath)
-						heap.Push(&top, candidate)
-					} else if fileBetter(candidate, top[0]) {
-						candidate.Protected = IsProtectedPath(childPath)
-						top[0] = candidate
-						heap.Fix(&top, 0)
+				seen[inode] = true
+			}
+			progress.ScannedBytes += fs.Allocated
+			if len(top) == s.limit {
+				progress.Truncated = true
+				// Compare size first to avoid building paths for discarded files.
+				worst := top[0]
+				if fs.Allocated < worst.Size || fs.Allocated == worst.Size && fs.Logical < worst.LogicalSize {
+					continue
+				}
+				if fs.Allocated == worst.Size && fs.Logical == worst.LogicalSize {
+					// Compare prefix+name lexically without allocating the concatenation.
+					tail, shared := strings.CutPrefix(worst.Path, prefix)
+					if shared && entry.name >= tail || !shared && prefix > worst.Path {
+						continue
 					}
 				}
 			}
-
-			maybeFlush()
+			path := prefix + entry.name
+			file := DiskFile{Name: entry.name, Dir: dir, Path: path, Size: fs.Allocated, LogicalSize: fs.Logical, Protected: IsProtectedPath(path)}
+			if len(top) < s.limit {
+				heap.Push(&top, file)
+			} else {
+				top[0] = file
+				heap.Fix(&top, 0)
+			}
+			changed = true
 		}
 	}
-
 	if ctx.Err() != nil {
-		s.markAppCancelled(gen)
-		return
+		publish(DiskScanCancelled, nil)
+	} else {
+		publish(DiskScanCompleted, nil)
 	}
-
-	now := time.Now()
-	ranked := top.sortedCopy()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.status.ID != gen || s.status.State != DiskScanScanning {
-		return
-	}
-	s.cancel = nil
-	s.status.State = DiskScanCompleted
-	s.status.FinishedAt = now.UnixMilli()
-	s.status.ElapsedMs = max(now.Sub(s.startedTime).Milliseconds(), 0)
-	s.status.ScannedFiles = scannedFiles
-	s.status.ScannedDirs = scannedDirs
-	s.status.ScannedBytes = scannedBytes
-	s.status.SkippedDirs = skippedDirs
-	s.status.SkippedSamples = slices.Clone(skippedSamples)
-	s.status.Incomplete = skippedDirs > 0
-	s.status.Truncated = qualifying > s.limit
-	s.status.Files = ranked
 }
 
-func (s *DiskScanner) markAppCancelled(gen uint64) {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.status.ID != gen || s.status.State != DiskScanScanning {
-		return
-	}
-	s.cancel = nil
-	s.status.State = DiskScanCancelled
-	s.status.FinishedAt = now.UnixMilli()
-	s.status.ElapsedMs = max(now.Sub(s.startedTime).Milliseconds(), 0)
-	s.status.Incomplete = true
-}
-
-func (s *DiskScanner) markError(gen uint64, root string, err error) {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.status.ID != gen || s.status.State != DiskScanScanning {
-		return
-	}
-	s.cancel = nil
-	s.status.State = DiskScanError
-	s.status.FinishedAt = now.UnixMilli()
-	s.status.ElapsedMs = max(now.Sub(s.startedTime).Milliseconds(), 0)
-	s.status.SkippedDirs = 1
-	s.status.SkippedSamples = []string{root}
-	s.status.Incomplete = true
-	s.status.Error = err.Error()
-}
-
-func fileBetter(a, b DiskFile) bool {
+func compareFiles(a, b DiskFile) int {
 	if a.Size != b.Size {
-		return a.Size > b.Size
+		return cmp.Compare(b.Size, a.Size)
 	}
 	if a.LogicalSize != b.LogicalSize {
-		return a.LogicalSize > b.LogicalSize
+		return cmp.Compare(b.LogicalSize, a.LogicalSize)
 	}
-	return a.Path < b.Path
+	return strings.Compare(a.Path, b.Path)
 }
 
 type diskFileHeap []DiskFile
 
 func (h diskFileHeap) Len() int           { return len(h) }
-func (h diskFileHeap) Less(i, j int) bool { return fileBetter(h[j], h[i]) }
+func (h diskFileHeap) Less(i, j int) bool { return compareFiles(h[i], h[j]) > 0 }
 func (h diskFileHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
 func (h *diskFileHeap) Push(x any)        { *h = append(*h, x.(DiskFile)) }
 func (h *diskFileHeap) Pop() any {
@@ -648,21 +525,4 @@ func (h *diskFileHeap) Pop() any {
 	item := old[n-1]
 	*h = old[:n-1]
 	return item
-}
-
-func (h diskFileHeap) sortedCopy() []DiskFile {
-	out := slices.Clone(h)
-	if out == nil {
-		return []DiskFile{}
-	}
-	slices.SortFunc(out, func(a, b DiskFile) int {
-		if fileBetter(a, b) {
-			return -1
-		}
-		if fileBetter(b, a) {
-			return 1
-		}
-		return 0
-	})
-	return out
 }

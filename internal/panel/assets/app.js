@@ -3,14 +3,10 @@
 (function () {
   "use strict";
 
-  var $ = function (id) { return document.getElementById(id); };
-  var GB = 1024 * 1024 * 1024;
-  var MB = 1024 * 1024;
+  const { $, pct, memory, diskCapacity } = panelUI;
 
   var MESSAGES = {
     zh: {
-      diskUsed: function (used, avail) { return "已用 " + used + "，可用 " + avail; },
-      diskUnavailable: "容量暂不可用",
       downloading: "下载中",
       update: "更新",
       restartTo: "重启以更新到 ",
@@ -24,8 +20,6 @@
       checkFailed: "检查更新失败"
     },
     en: {
-      diskUsed: function (used, avail) { return "Used " + used + ", available " + avail; },
-      diskUnavailable: "Capacity unavailable",
       downloading: "Downloading",
       update: "Update",
       restartTo: "Restart to update to ",
@@ -41,22 +35,7 @@
   };
 
   function messages() {
-    var lang = (document.documentElement && document.documentElement.lang) || "";
-    return lang.toLowerCase().indexOf("zh") === 0 ? MESSAGES.zh : MESSAGES.en;
-  }
-
-  function pct(v) { return Math.round(v) + "%"; }
-
-  function size(bytes) {
-    if (bytes >= GB) return (bytes / GB).toFixed(1) + " GB";
-    return Math.round(bytes / MB) + " MB";
-  }
-
-  // Disk capacities use decimal units, as macOS storage settings do.
-  function diskSize(bytes) {
-    if (bytes >= 1e12) return (bytes / 1e12).toFixed(2) + " TB";
-    if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
-    return Math.round(bytes / 1e6) + " MB";
+    return panelUI.zh() ? MESSAGES.zh : MESSAGES.en;
   }
 
   // Network and disk rates use decimal SI units.
@@ -101,26 +80,6 @@
     return linePath +
       "L" + pts[pts.length - 1][0].toFixed(1) + "," + baseY.toFixed(1) +
       "L" + pts[0][0].toFixed(1) + "," + baseY.toFixed(1) + "Z";
-  }
-
-  function renderDisk(d) {
-    var available = d.total > 0;
-    var usage = available ? Math.max(0, Math.min(100, d.used / d.total * 100)) : 0;
-    $("diskValue").textContent = available ? pct(usage) : "–";
-    $("diskUsed").textContent = available ? diskSize(d.used) : "–";
-    $("diskTotal").textContent = available ? diskSize(d.total) : "–";
-    $("diskAvailable").textContent = available ? diskSize(d.available) : "–";
-    $("diskFill").style.width = usage + "%";
-    var meter = $("diskMeter");
-    meter.classList.toggle("low-space", available && usage >= 90);
-    var m = messages();
-    if (available) {
-      meter.setAttribute("aria-valuenow", usage.toFixed(1));
-      meter.setAttribute("aria-valuetext", m.diskUsed(pct(usage), diskSize(d.available)));
-    } else {
-      meter.removeAttribute("aria-valuenow");
-      meter.setAttribute("aria-valuetext", m.diskUnavailable);
-    }
   }
 
   var sparkWidth = 288;
@@ -375,49 +334,6 @@
     if (previous !== nativeReducedMotion) motionChanged();
   });
 
-  // memory's stacked area, 288×40 with 0 at the foot and the total at the
-  // top. One more point than fits is drawn, the newest past the right
-  // edge; the group then slides a step left over the second, so each new
-  // sample glides in where the last one ended.
-  function area(history, total) {
-    var n = 17, step = 288 / (n - 2), H = 40;
-    var h = history.slice(-n);
-    while (h.length && h.length < n) h.unshift(h[0]);
-    if (!h.length || total <= 0) return;
-    var y = function (v) { return H - Math.min(v / total, 1) * H; };
-    var base = h.map(function () { return H; });
-    var app = h.map(function (p) { return y(p.app); });
-    var wired = h.map(function (p) { return y(p.app + p.wired); });
-    var comp = h.map(function (p) { return y(p.app + p.wired + p.compressed); });
-    $("memAppArea").setAttribute("d", band(app, base, step));
-    $("memWiredArea").setAttribute("d", band(wired, app, step));
-    $("memCompArea").setAttribute("d", band(comp, wired, step));
-
-    var g = $("memArea");
-    g.style.transition = "none";
-    g.style.transform = "translateX(0)";
-    g.getBoundingClientRect();
-    g.style.transition = "transform 1s linear";
-    g.style.transform = "translateX(" + (-step).toFixed(2) + "px)";
-  }
-
-  // the band between two curves, each drawn smooth through its points
-  function band(top, bottom, step) {
-    var pts = function (ys) { return ys.map(function (v, i) { return [i * step, v]; }); };
-    var back = pts(bottom).reverse();
-    return curve(pts(top), "M") + curve(back, "L") + "Z";
-  }
-
-  function curve(p, start) {
-    var d = start + p[0][0].toFixed(1) + "," + p[0][1].toFixed(1);
-    for (var i = 1; i < p.length; i++) {
-      var m = ((p[i - 1][0] + p[i][0]) / 2).toFixed(1);
-      d += "C" + m + "," + p[i - 1][1].toFixed(1) + " " + m + "," + p[i][1].toFixed(1) +
-        " " + p[i][0].toFixed(1) + "," + p[i][1].toFixed(1);
-    }
-    return d;
-  }
-
   function render(s) {
     var c = s.cpu, g = s.gpu, m = s.memory;
 
@@ -430,15 +346,8 @@
     $("gpuCores").textContent = g.cores > 0 ? String(g.cores) : "–";
     renderSparks(s, false);
 
-    $("memUsed").textContent = (m.used / GB).toFixed(1);
-    $("memTotal").textContent = String(Math.round(m.total / GB));
-    area(m.history || [], m.total);
-    $("memApp").textContent = size(m.app);
-    $("memWired").textContent = size(m.wired);
-    $("memComp").textContent = size(m.compressed);
-    $("memSwap").textContent = size(m.swap);
-
-    renderDisk(s.disk);
+    memory(m);
+    diskCapacity(s.disk);
     var net = s.network || {};
     $("netDown").textContent = rate(net.down);
     $("netUp").textContent = rate(net.up);

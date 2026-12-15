@@ -2,11 +2,10 @@ package gui
 
 import (
 	"bytes"
-	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/FriendlyPasser/pulsewise/internal/panel"
@@ -38,21 +37,21 @@ type trayBars struct {
 func trayPresentation(s stats.Snapshot, selected trayMetrics, loc panel.Locale) (trayBars, string) {
 	msg := messagesForLocale(loc)
 	var bars trayBars
-	var labels []string
+	var labels [4]string
 	for _, option := range trayOptions {
 		if selected&option.metric == 0 {
 			continue
 		}
 		usage, available := option.read(s)
 		bars.level[bars.n] = barLevel(usage)
-		bars.n++
 		value := msg.trayUnavailable
 		if available {
-			value = fmt.Sprintf("%.0f%%", usage)
+			value = strconv.FormatFloat(usage, 'f', 0, 64) + "%"
 		}
-		labels = append(labels, option.label(loc)+" "+value)
+		labels[bars.n] = option.label(loc) + " " + value
+		bars.n++
 	}
-	return bars, strings.Join(labels, msg.traySeparator)
+	return bars, strings.Join(labels[:bars.n], msg.traySeparator)
 }
 
 func barLevel(usage float64) uint8 {
@@ -62,10 +61,38 @@ func barLevel(usage float64) uint8 {
 	return uint8(math.Round(units * trayUnit * 2))
 }
 
-// trayPNG centers one to four bars. Up to three retain the original 3-unit
-// width and 1.5-unit gaps; four use narrower bars to fit the same canvas.
-func trayPNG(bars trayBars) []byte {
+// Only a few levels usually change between ticks. Keep a bounded set of
+// read-only template icons on the UI thread. At 44px, skipping compression
+// costs at most 512 KiB for 64 frames and avoids a large deflate dictionary.
+func newTrayRenderer() func(trayBars) []byte {
+	icons := make(map[trayBars][]byte)
+	encoder := png.Encoder{CompressionLevel: png.NoCompression, BufferPool: &pngBuffers{}}
 	img := image.NewNRGBA(image.Rect(0, 0, trayCanvas, trayCanvas))
+	var buf bytes.Buffer
+	return func(bars trayBars) []byte {
+		if data, ok := icons[bars]; ok {
+			return data
+		}
+		if len(icons) == 64 {
+			clear(icons)
+		}
+		clear(img.Pix)
+		drawBars(img, bars)
+		buf.Reset()
+		_ = encoder.Encode(&buf, img)
+		icons[bars] = bytes.Clone(buf.Bytes())
+		return icons[bars]
+	}
+}
+
+type pngBuffers struct{ buffer *png.EncoderBuffer }
+
+func (p *pngBuffers) Get() *png.EncoderBuffer    { return p.buffer }
+func (p *pngBuffers) Put(buf *png.EncoderBuffer) { p.buffer = buf }
+
+// drawBars centers one to four bars. Up to three retain the original 3-unit
+// width and 1.5-unit gaps; four use narrower bars to fit the same canvas.
+func drawBars(img *image.NRGBA, bars trayBars) {
 	width, gap := 3.0, 1.5
 	if bars.n == 4 {
 		width, gap = 2.25, 1
@@ -78,9 +105,6 @@ func trayPNG(bars trayBars) []byte {
 		bar(img, x, 1, width, 12, trackAlpha)
 		bar(img, x, 13-level, width, level, 1)
 	}
-	var b bytes.Buffer
-	_ = png.Encode(&b, img)
-	return b.Bytes()
 }
 
 // bar fills a rounded rect given in the design's 14-unit space, over what
@@ -89,30 +113,23 @@ func bar(img *image.NRGBA, x, y, w, h, alpha float64) {
 	r := math.Min(1, math.Min(w, h)/2) * trayUnit
 	x0, y0 := trayInset+x*trayUnit, trayInset+y*trayUnit
 	x1, y1 := x0+w*trayUnit, y0+h*trayUnit
-	for py := int(y0) - 1; py <= int(y1)+1; py++ {
-		for px := int(x0) - 1; px <= int(x1)+1; px++ {
-			c := coverage(float64(px)+0.5, float64(py)+0.5, x0, y0, x1, y1, r)
-			if c <= 0 {
-				continue
-			}
-			a := c * alpha
-			old := float64(img.NRGBAAt(px, py).A) / 255
-			out := a + old*(1-a)
-			img.SetNRGBA(px, py, color.NRGBA{A: uint8(math.Round(out * 255))})
-		}
-	}
-}
-
-// coverage is how much of the pixel at (px, py) the rounded rect covers,
-// from its signed distance.
-func coverage(px, py, x0, y0, x1, y1, r float64) float64 {
 	cx, cy := (x0+x1)/2, (y0+y1)/2
 	hx, hy := (x1-x0)/2-r, (y1-y0)/2-r
-	dx, dy := math.Abs(px-cx)-hx, math.Abs(py-cy)-hy
-	outside := math.Hypot(math.Max(dx, 0), math.Max(dy, 0))
-	inside := math.Min(math.Max(dx, dy), 0)
-	d := outside + inside - r
-	return clamp(0.5-d, 0, 1)
+	for py := int(y0); py <= int(y1); py++ {
+		dy := math.Abs(float64(py)+0.5-cy) - hy
+		for px := int(x0); px <= int(x1); px++ {
+			dx := math.Abs(float64(px)+0.5-cx) - hx
+			// Only the corners require the Euclidean distance.
+			distance := math.Max(dx, dy)
+			if dx > 0 && dy > 0 {
+				distance = math.Sqrt(dx*dx + dy*dy)
+			}
+			a := clamp(0.5-(distance-r), 0, 1) * alpha
+			pixel := &img.Pix[img.PixOffset(px, py)+3]
+			old := float64(*pixel) / 255
+			*pixel = uint8(math.Round((a + old*(1-a)) * 255))
+		}
+	}
 }
 
 func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }

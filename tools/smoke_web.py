@@ -153,7 +153,7 @@ def check(binary):
                 ("/memory.html", b"unattributedList"), ("/disk", b"fileList"),
                 ("/disk.html", b"scanRootInput"), ("/app.js", b"/api/state"),
                 ("/memory.js", b"/api/memory"), ("/disk.js", b"/api/disk"),
-                ("/app.css", b"--panel"), ("/activity.js", b"/api/disk/activity"),
+                ("/shared.js", b"panelUI"), ("/app.css", b"--panel"), ("/activity.js", b"/api/disk/activity"),
             ):
                 with request(path) as response:
                     asset = response.read()

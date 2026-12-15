@@ -369,3 +369,25 @@ func TestDiskScannerRemove(t *testing.T) {
 		t.Fatalf("Remove while scanning = %+v, %v; want unchanged, false", st.Files, ok)
 	}
 }
+
+func TestDiskScannerEqualSizeAcrossDirectories(t *testing.T) {
+	root := t.TempDir()
+	// The scan visits root files first, then child directories in reverse
+	// order. The lexical cut can fall on either side of a slash.
+	for _, name := range []string{"a0", "a/z", "a/child/b", "a-/first", "a-0", "a/x", "b/y"} {
+		writeRealFile(t, filepath.Join(root, name), 16384)
+	}
+	scanner := newDiskScanner(t.Context(), 4, root)
+	if _, err := scanner.Start(root); err != nil {
+		t.Fatal(err)
+	}
+	got := waitForTerminalScan(t, scanner)
+	if len(got.Files) != 4 || !got.Truncated {
+		t.Fatalf("scan: %+v", got)
+	}
+	for i, name := range []string{"a-/first", "a-0", "a/child/b", "a/x"} {
+		if got.Files[i].Path != filepath.Join(root, name) {
+			t.Fatalf("rank %d: %+v", i, got.Files)
+		}
+	}
+}

@@ -1,7 +1,7 @@
 package stats
 
 import (
-	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +88,7 @@ type ioRing struct {
 	width   time.Duration // zero keeps individual samples
 	head    int
 	active  map[*ioOwner]ioBytes
+	ranking *ioRanking // built on demand for a whole-bucket window
 }
 
 func newIORing(length int, width time.Duration) ioRing {
@@ -106,6 +107,7 @@ func (r *ioRing) advance(at time.Duration) {
 			b.changes = append(b.changes, ioChange{owner, v})
 		}
 		clear(r.active)
+		r.ranking = nil
 		r.head = (r.head + 1) % len(r.buckets)
 		b = &r.buckets[r.head]
 		clear(b.changes)
@@ -126,6 +128,9 @@ func (r *ioRing) add(owner *ioOwner, delta ioBytes) {
 	r.active[owner] = r.active[owner].plus(delta)
 	b := &r.buckets[r.head]
 	b.total = b.total.plus(delta)
+	if r.ranking != nil {
+		r.ranking.add(owner, delta)
+	}
 }
 
 type diskTracker struct {
@@ -281,61 +286,99 @@ func (t *diskTracker) detail(window, now time.Duration) DiskActivity {
 	return d
 }
 
-func (t *diskTracker) groupActivity(ring *ioRing, window time.Duration) []AppIO {
-	// Only include whole buckets at the older edge. The current minute
-	// (or five-minute interval) is still being accumulated.
-	cutoff := t.last - window
-	if ring.width != 0 && cutoff >= 0 {
-		cutoff = cutoff.Truncate(ring.width) + ring.width - 1
-	}
-	byOwner := maps.Clone(ring.active)
-	for i := range ring.buckets {
-		b := &ring.buckets[i]
-		if b.at <= cutoff {
-			continue
-		}
-		for _, c := range b.changes {
-			byOwner[c.owner] = byOwner[c.owner].plus(c.bytes)
-		}
-	}
-	current := t.samples.active
-	// A longer bucket may have overflowed before the newest sample.
-	// Charge its unlisted rates to the same Other row as its bytes.
-	if _, overflow := ring.active[nil]; overflow {
-		current = maps.Clone(current)
-		for owner, delta := range current {
-			if _, found := ring.active[owner]; !found {
-				current[nil] = current[nil].plus(delta)
-				delete(current, owner)
-			}
-		}
-	}
-	apps := make([]AppIO, 0)
-	byApp := make(map[string]int)
-	for owner, v := range byOwner {
-		u := IOUsage{Read: v.read, Write: v.write}
-		if t.elapsed > 0 {
-			cur := current[owner]
-			u.ReadRate = float64(cur.read) / t.elapsed.Seconds()
-			u.WriteRate = float64(cur.write) / t.elapsed.Seconds()
-		}
+// Accumulate directly into the output layout. Positions use process identity,
+// not PID, since a PID can recur in the same window.
+type ioRanking struct {
+	apps    []AppIO
+	byApp   map[string]int
+	byOwner map[*ioOwner]ioPosition
+}
+
+type ioPosition struct{ app, process int }
+
+func (r *ioRanking) add(owner *ioOwner, delta ioBytes) {
+	pos, ok := r.byOwner[owner]
+	if !ok {
 		name := ""
 		if owner != nil {
 			name = owner.app
 		}
-		idx, exists := byApp[name]
+		idx, exists := r.byApp[name]
 		if !exists {
-			idx = len(apps)
-			byApp[name] = idx
-			apps = append(apps, AppIO{Name: name})
+			idx = len(r.apps)
+			r.byApp[name] = idx
+			r.apps = append(r.apps, AppIO{Name: name})
 		}
-		app := &apps[idx]
-		app.Read += u.Read
-		app.Write += u.Write
-		app.ReadRate += u.ReadRate
-		app.WriteRate += u.WriteRate
+		app := &r.apps[idx]
+		pos = ioPosition{idx, len(app.Processes)}
+		r.byOwner[owner] = pos
 		if owner != nil {
-			app.Processes = append(app.Processes, ProcessIO{Name: owner.name, PID: owner.pid, IOUsage: u})
+			app.Processes = append(app.Processes, ProcessIO{Name: owner.name, PID: owner.pid})
+		}
+	}
+	app := &r.apps[pos.app]
+	app.Read += delta.read
+	app.Write += delta.write
+	if owner != nil {
+		p := &app.Processes[pos.process]
+		p.Read += delta.read
+		p.Write += delta.write
+	}
+}
+
+func (r *ioRing) rank(cutoff time.Duration) *ioRanking {
+	if r.ranking != nil {
+		return r.ranking
+	}
+	result := &ioRanking{apps: []AppIO{}, byApp: make(map[string]int), byOwner: make(map[*ioOwner]ioPosition)}
+	// For 1h and 24h the cutoff moves only when advance opens a new
+	// bucket. Until then, add just the incoming deltas. The two short
+	// windows share one ring and have independent, moving cutoffs.
+	if r.width != 0 {
+		if cutoff >= 0 {
+			cutoff = cutoff.Truncate(r.width) + r.width - 1
+		}
+		r.ranking = result
+	}
+	for owner, v := range r.active {
+		result.add(owner, v)
+	}
+	for _, b := range r.buckets {
+		if b.at <= cutoff {
+			continue
+		}
+		for _, c := range b.changes {
+			result.add(c.owner, c.bytes)
+		}
+	}
+	return result
+}
+
+func (t *diskTracker) groupActivity(ring *ioRing, window time.Duration) []AppIO {
+	rank := ring.rank(t.last - window)
+	apps := rank.apps
+	// Keep rates and caller mutations out of retained totals.
+	if ring.ranking != nil {
+		apps = slices.Clone(apps)
+		for i := range apps {
+			apps[i].Processes = slices.Clone(apps[i].Processes)
+		}
+	}
+	if t.elapsed > 0 {
+		for owner, v := range t.samples.active {
+			// A coarse bucket can overflow before the newest sample.
+			if _, ok := ring.active[owner]; !ok {
+				owner = nil
+			}
+			pos := rank.byOwner[owner]
+			app := &apps[pos.app]
+			read, write := float64(v.read)/t.elapsed.Seconds(), float64(v.write)/t.elapsed.Seconds()
+			app.ReadRate += read
+			app.WriteRate += write
+			if owner != nil {
+				p := &app.Processes[pos.process]
+				p.ReadRate, p.WriteRate = read, write
+			}
 		}
 	}
 	return apps

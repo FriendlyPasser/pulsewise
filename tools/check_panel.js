@@ -6,6 +6,13 @@ const vm = require("node:vm");
 
 const assets = path.join(__dirname, "../internal/panel/assets");
 
+function runPageScripts(page, context) {
+  const html = fs.readFileSync(path.join(assets, page), "utf8");
+  for (const [, src] of html.matchAll(/<script src="([^"]+)">/g)) {
+    vm.runInNewContext(fs.readFileSync(path.join(assets, src), "utf8"), context, { filename: src });
+  }
+}
+
 function makeNode(tag, id) {
   const classes = new Set();
   const attributes = new Map();
@@ -141,7 +148,7 @@ async function checkOverviewPanel() {
     clearInterval(id) { timers.delete(id); },
   };
 
-  vm.runInNewContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), context);
+  runPageScripts("index.html", context);
   const el = id => elements.get(id);
 
   await flush();
@@ -556,7 +563,7 @@ async function checkLoadScroll(motionAPI = "modern") {
     docListeners.get("visibilitychange")();
   };
 
-  vm.runInNewContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), context);
+  runPageScripts("index.html", context);
   await flush();
   const pathBefore = get("cpuSpark", "d");
   const netPathBefore = get("netDownSpark", "d");
@@ -787,7 +794,7 @@ async function checkMemoryDetail(benchmark = false) {
     }));
     detail.unattributed = processes(96, 5000);
   }
-  vm.runInNewContext(fs.readFileSync(path.join(assets, "memory.js"), "utf8"), context);
+  runPageScripts("memory.html", context);
   const el = id => elements.get(id);
 
   await flush();
@@ -929,7 +936,8 @@ async function checkMemoryDetail(benchmark = false) {
   assert.equal(timers.size, 0, "polling must stop on pagehide");
 }
 
-async function checkDiskDetail() {
+async function checkDiskDetail(benchmark = false) {
+  let created = 0;
   const elements = collectElements("disk.html");
   const docListeners = new Map();
   const winListeners = new Map();
@@ -979,7 +987,7 @@ async function checkDiskDetail() {
     visibilityState: "visible",
     hidden: false,
     getElementById(id) { assert(elements.has(id), "missing disk markup ID: " + id); return elements.get(id); },
-    createElement(tag) { return makeNode(tag, ""); },
+    createElement(tag) { created++; return makeNode(tag, ""); },
     addEventListener(type, fn) {
       const list = docListeners.get(type) || [];
       list.push(fn);
@@ -1068,8 +1076,7 @@ async function checkDiskDetail() {
     },
   };
 
-  vm.runInNewContext(fs.readFileSync(path.join(assets, "activity.js"), "utf8"), context);
-  vm.runInNewContext(fs.readFileSync(path.join(assets, "disk.js"), "utf8"), context);
+  runPageScripts("disk.html", context);
   const el = id => elements.get(id);
 
   await flush();
@@ -1091,9 +1098,11 @@ async function checkDiskDetail() {
   list.children[0].children[0].click();
   assert.equal(list.children[0].children[1].hidden, false);
   assert.equal(list.children[0].children[1].children[0].children[0].children[1].textContent, "PID 120");
+  const ioProcess = list.children[0].children[1].children[0];
   timers.values().next().value();
   await flush();
   assert.equal(list.children[0].children[1].hidden, false);
+  assert.equal(list.children[0].children[1].children[0], ioProcess, "keep expanded process nodes across polls");
   el("sortRead").click();
   assert.equal(list.children.length, 1);
   assert.equal(firstApp().children[0].children[1].textContent, "Alpha");
@@ -1152,6 +1161,44 @@ async function checkDiskDetail() {
   assert.equal(el("startScanBtn").disabled, true);
   assert.equal(timers.size, 1, "scanning must start 300ms polling");
 
+  if (benchmark) {
+    // Keep scanning smaller files after filling the top 100. Each response
+    // contains new JS objects, just like parsing JSON in the WebView.
+    const [poll] = timers.values();
+    const files = Array.from({ length: 100 }, (_, i) => ({
+      name: "f" + i, path: "/tmp/f" + i, dir: "/tmp", size: (100 - i) * 1e6,
+    }));
+    async function sample() {
+      diskState.scan = { ...nextScanResponse, files: files.map(f => ({ ...f })),
+        scannedFiles: diskState.scan.scannedFiles + 512, elapsedMs: diskState.scan.elapsedMs + 300 };
+      poll();
+      await flush();
+    }
+    for (let i = 0; i < 20; i++) await sample();
+    created = 0;
+    const start = performance.now(), count = 300;
+    for (let i = 0; i < count; i++) await sample();
+    console.log(`BenchmarkScanProgress/StableTop100: ${((performance.now() - start) * 1000 / count).toFixed(1)} µs/poll, ${created / count} nodes/poll (mock DOM)`);
+    assert.equal(el("fileList").children.length, 100);
+    assert.match(el("scanStatusText").textContent, new RegExp(diskState.scan.scannedFiles));
+    return;
+  }
+
+  const [scanPoll] = timers.values();
+  const firstFile = el("fileList").children[0];
+  diskState.scan = { ...nextScanResponse, scannedFiles: 100, files: nextScanResponse.files.map(f => ({ ...f })) };
+  scanPoll();
+  await flush();
+  assert.equal(el("fileList").children[0], firstFile, "progress alone must not rebuild file rows");
+  assert.match(el("scanStatusText").textContent, /100/);
+  diskState.scan = { ...diskState.scan, state: "completed" };
+  scanPoll();
+  await flush();
+  assert.equal(el("fileList").children[0].children[0].children[1].children.length, 3, "completion enables trash on unchanged files");
+
+  // Resume polling before the next completion with skipped directories.
+  el("startScanBtn").click();
+  await flush();
   // Poll receives completed scan with skipped directories.
   diskState = {
     ...diskState,
@@ -1345,5 +1392,6 @@ async function check() {
   console.log("Panel check passed: disk capacity, warnings, unavailable readings, recovery, resize, i18n, memory details, and disk details.");
 }
 
-(process.argv.includes("--bench-memory") ? checkMemoryDetail(true) : check())
+(process.argv.includes("--bench-memory") ? checkMemoryDetail(true) :
+  process.argv.includes("--bench-files") ? checkDiskDetail(true) : check())
   .catch(error => { console.error(error); process.exitCode = 1; });
