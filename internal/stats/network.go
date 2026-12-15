@@ -49,10 +49,9 @@ func hasDigitSuffix(name, prefix string) bool {
 }
 
 type networkTracker struct {
-	maxGap  time.Duration
-	hasPrev bool
-	prevAt  uint64
-	prev    map[string]netCounters
+	maxGap      time.Duration
+	prevAt      uint64
+	prev, spare map[string]netCounters
 }
 
 func newNetworkTracker(maxGap time.Duration) *networkTracker {
@@ -60,7 +59,12 @@ func newNetworkTracker(maxGap time.Duration) *networkTracker {
 }
 
 func (t *networkTracker) sample(ifaces []networkInterface, atNs uint64) Network {
-	current := make(map[string]netCounters, len(ifaces))
+	current := t.spare
+	if current == nil {
+		current = make(map[string]netCounters)
+	} else {
+		clear(current)
+	}
 	for _, iface := range ifaces {
 		if !isPhysicalInterface(iface) {
 			continue
@@ -72,17 +76,16 @@ func (t *networkTracker) sample(ifaces []networkInterface, atNs uint64) Network 
 		}
 	}
 
-	if !t.hasPrev || atNs <= t.prevAt || (t.maxGap > 0 && time.Duration(atNs-t.prevAt) > t.maxGap) {
-		t.prev = current
-		t.prevAt = atNs
-		t.hasPrev = true
+	previous, last := t.prev, t.prevAt
+	t.prev, t.spare, t.prevAt = current, previous, atNs
+	dt := time.Duration(atNs - last)
+	if previous == nil || atNs <= last || (t.maxGap > 0 && dt > t.maxGap) {
 		return Network{}
 	}
-	dt := time.Duration(atNs - t.prevAt)
 
 	var dRx, dTx uint64
 	for name, cur := range current {
-		prev, ok := t.prev[name]
+		prev, ok := previous[name]
 		if !ok {
 			continue
 		}
@@ -93,9 +96,6 @@ func (t *networkTracker) sample(ifaces []networkInterface, atNs uint64) Network 
 			dTx += cur.tx - prev.tx
 		}
 	}
-
-	t.prev = current
-	t.prevAt = atNs
 
 	secs := dt.Seconds()
 	return Network{

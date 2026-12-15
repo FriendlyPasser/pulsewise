@@ -4,10 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 go test -mod=readonly -race -timeout=60s ./...
 go vet -mod=readonly ./...
-node --check internal/panel/assets/app.js
-node --check internal/panel/assets/memory.js
-node --check internal/panel/assets/disk.js
-node --check internal/panel/assets/activity.js
+for script in internal/panel/assets/*.js; do node --check "$script"; done
 node tools/check_panel.js
 
 check_dir=$(mktemp -d "${TMPDIR:-/tmp}/pulsewise-check.XXXXXX")

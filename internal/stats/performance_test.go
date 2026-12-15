@@ -85,6 +85,16 @@ func BenchmarkDiskActivityPoll(b *testing.B) {
 // interval rotating through 80 PIDs, one process replaced per minute.
 // Report retained heap separately from the cost of a foreground query.
 func BenchmarkDiskActivityDay(b *testing.B) {
+	benchmarkDay(b, false)
+}
+
+// Include incoming foreground samples and bucket rollovers, so a benchmark
+// on unchanged history cannot hide the cost of maintaining the ranking.
+func BenchmarkDiskActivityLiveDay(b *testing.B) {
+	benchmarkDay(b, true)
+}
+
+func benchmarkDay(b *testing.B, live bool) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -104,10 +114,25 @@ func BenchmarkDiskActivityDay(b *testing.B) {
 		}
 		t.record(time.Hour+time.Duration(i)*5*time.Second, uint64(i+1), rows)
 	}
+	if live {
+		t.detail(24*time.Hour, t.last)
+	}
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	b.ReportAllocs()
 	for b.Loop() {
+		if live {
+			sec := int(t.last / time.Second)
+			if sec%60 == 0 {
+				idx := 1 + sec/60%79
+				rows[idx].start = t.lastMach + 1
+				rows[idx].bytes = ioBytes{}
+			}
+			for j := range 8 {
+				rows[(sec*8+j)%80].bytes.write += 4096
+			}
+			t.record(t.last+time.Second, t.lastMach+1, rows)
+		}
 		t.detail(24*time.Hour, t.last)
 	}
 	b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/1024, "KiB-retained")

@@ -189,3 +189,42 @@ func TestOverviewDiskRates(t *testing.T) {
 		t.Fatal("must not connect a trace across sleep")
 	}
 }
+
+func TestIORankingTracksNewSamples(t *testing.T) {
+	for _, w := range []time.Duration{time.Hour, 24 * time.Hour} {
+		d := fakeIO()
+		start := time.Hour
+		rows := []ioCounter{{10, 1, ioBytes{}}}
+		d.record(start, 1, rows)
+		instances := 1
+		for i := 1; i <= 305; i++ {
+			if i == 3 { // The old instance stays in the history.
+				instances++
+				rows[0] = ioCounter{pid: 10, start: 4}
+			}
+			rows[0].bytes.write += uint64(i)
+			d.record(start+time.Duration(i)*time.Second, uint64(i+1), rows)
+			a := d.detail(w, d.last)
+			if len(a.Apps) != 1 {
+				t.Fatal(a.Apps)
+			}
+			app := a.Apps[0]
+			if app.Write != uint64(i*(i+1)/2) || app.WriteRate != float64(i) || len(app.Processes) != instances {
+				t.Fatalf("window %v sample %d: %+v", w, i, app)
+			}
+			var total uint64
+			for _, p := range app.Processes {
+				total += p.Write
+			}
+			if total != app.Write {
+				t.Fatalf("process sum %d, app %+v", total, app)
+			}
+			a.Apps[0].Write = 0
+			app.Processes[0].Write = 0
+		}
+		d.record(d.last+w, 400, rows)
+		if got := d.detail(w, d.last); len(got.Apps) != 0 {
+			t.Fatal("expired history", got.Apps)
+		}
+	}
+}

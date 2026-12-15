@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -79,10 +78,8 @@ func (h *host) ChooseDiskDirectory(initial string) (string, bool, error) {
 		SetTitle(h.chooseFolderTitle).
 		SetMessage(h.chooseFolderTitle).
 		SetButtonText(h.chooseFolderBtn)
-	if initial != "" {
-		if dir := resolveExistingDir(initial); dir != "" {
-			dlg.SetDirectory(dir)
-		}
+	if dir := resolveExistingDir(initial); dir != "" {
+		dlg.SetDirectory(dir)
 	}
 	if w, ok := h.app.Window.GetByName(detailWindowName); ok && w != nil {
 		dlg.AttachToWindow(w)
@@ -92,29 +89,8 @@ func (h *host) ChooseDiskDirectory(initial string) (string, bool, error) {
 }
 
 func resolveExistingDir(raw string) string {
-	p := strings.TrimSpace(raw)
-	if p == "" {
-		return ""
-	}
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return ""
-		}
-		if p == "~" {
-			p = home
-		} else {
-			p = filepath.Join(home, p[2:])
-		}
-	}
-	if !filepath.IsAbs(p) {
-		return ""
-	}
-	clean := filepath.Clean(p)
-	if info, err := os.Stat(clean); err == nil && info.IsDir() {
-		return clean
-	}
-	return ""
+	dir, _ := stats.ResolveScanRoot(raw, "", "")
+	return dir
 }
 
 func (h *host) RevealInFinder(path string) error {
@@ -190,6 +166,7 @@ func Run() error {
 
 	tray := h.app.SystemTray.New()
 	// After startup, selection and rendering are owned by the native UI thread.
+	trayPNG := newTrayRenderer()
 	var shownBars trayBars
 	var shownTip string
 	refreshTray := func(s stats.Snapshot) {

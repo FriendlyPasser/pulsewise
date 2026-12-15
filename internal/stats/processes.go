@@ -93,36 +93,25 @@ func (p rawProcess) link() processLink {
 
 func resolveApp(pid int, links map[int]processLink) string {
 	var seen [32]int
-	cur := pid
 	for i := range seen {
-		if cur <= 1 {
+		if pid <= 1 || slices.Contains(seen[:i], pid) {
 			return ""
 		}
-		if slices.Contains(seen[:i], cur) {
-			return ""
-		}
-		seen[i] = cur
-		p, ok := links[cur]
-		if !ok {
-			return ""
-		}
+		seen[i] = pid
+		p := links[pid]
 		if p.app != "" {
 			return p.app
 		}
-		if p.rpid > 1 && p.rpid != cur {
+		if p.rpid > 1 && p.rpid != pid {
 			if app := links[p.rpid].app; app != "" {
 				return app
 			}
 		}
-		if p.ppid > 1 && p.ppid != cur {
-			cur = p.ppid
-			continue
+		if p.ppid > 1 && p.ppid != pid {
+			pid = p.ppid
+		} else {
+			pid = p.rpid
 		}
-		if p.rpid > 1 && p.rpid != cur {
-			cur = p.rpid
-			continue
-		}
-		return ""
 	}
 	return ""
 }
@@ -131,40 +120,20 @@ func resolveApp(pid int, links map[int]processLink) string {
 // so nested helper bundles and Chromium code_sign_clone bundles collapse into
 // their owning application.
 func outermostAppName(path string) string {
-	bestIdx := -1
-	bestEnd := 0
-	for _, marker := range []struct {
-		needle string
-		suffix string
-	}{
-		{".app/Contents/", ".app"},
-		{".app.bundle/Contents/", ".app.bundle"},
-	} {
-		if idx := strings.Index(path, marker.needle); idx >= 0 && (bestIdx < 0 || idx < bestIdx) {
-			bestIdx = idx
-			bestEnd = idx + len(marker.suffix)
-		}
+	app := strings.Index(path, ".app/Contents/")
+	bundle := strings.Index(path, ".app.bundle/Contents/")
+	if bundle >= 0 && (app < 0 || bundle < app) {
+		return strings.TrimSuffix(executableName(path[:bundle], ""), ".app")
 	}
-	if bestIdx < 0 {
+	if app < 0 {
 		return ""
 	}
-	bundle := path[:bestEnd]
-	if slash := strings.LastIndexByte(bundle, '/'); slash >= 0 {
-		bundle = bundle[slash+1:]
-	}
-	bundle = strings.TrimSuffix(bundle, ".app.bundle")
-	return strings.TrimSuffix(bundle, ".app")
+	return executableName(path[:app], "")
 }
 
 func executableName(path, fallback string) string {
-	if path != "" {
-		base := path
-		if slash := strings.LastIndexByte(base, '/'); slash >= 0 {
-			base = base[slash+1:]
-		}
-		if base != "" {
-			return base
-		}
+	if name := path[strings.LastIndexByte(path, '/')+1:]; name != "" {
+		return name
 	}
 	return fallback
 }

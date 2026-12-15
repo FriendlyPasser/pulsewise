@@ -5,6 +5,7 @@ type ticks struct{ user, sys, idle uint64 }
 // The system reader owns the previous counters. The sampler only sees readings.
 func newSystemReader() func() Snapshot {
 	prev, _ := readTicks()
+	readNetworkInterfaces := newNetworkReader()
 	netTracker := newNetworkTracker(defaultMaxNetworkGap)
 	readGPU := newGPUReader()
 	return func() Snapshot {

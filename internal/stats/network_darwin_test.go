@@ -21,6 +21,7 @@ func TestDarwinNetworkConstantsMatchHeaders(t *testing.T) {
 }
 
 func TestReadNetworkInterfacesAndContinuousNow(t *testing.T) {
+	readNetworkInterfaces := newNetworkReader()
 	t1 := continuousNow()
 	ifaces, ok := readNetworkInterfaces()
 	t2 := continuousNow()
@@ -44,5 +45,18 @@ func TestReadNetworkInterfacesAndContinuousNow(t *testing.T) {
 	}
 	if !foundLoopback {
 		t.Fatalf("expected lo0 in interfaces, got %+v", ifaces)
+	}
+}
+
+func BenchmarkNetworkSample(b *testing.B) {
+	readNetworkInterfaces := newNetworkReader()
+	tracker := newNetworkTracker(defaultMaxNetworkGap)
+	b.ReportAllocs()
+	for b.Loop() {
+		ifaces, ok := readNetworkInterfaces()
+		if !ok || len(ifaces) == 0 {
+			b.Fatal("no network samples")
+		}
+		tracker.sample(ifaces, continuousNow())
 	}
 }
