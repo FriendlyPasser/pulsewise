@@ -31,11 +31,11 @@ launch)
     exit 1
   fi
   if [ "$(uname -s)" != Darwin ]; then
-    echo "launch: $(uname -s) is not macOS. Pulsewise's samplers and updater are Darwin-only, so the binary does not build here." >&2
+    echo "launch: $(uname -s) is not macOS. Pulsewise's samplers and updater are Darwin-only, so a build here reads no real values." >&2
     exit 3
   fi
   mkdir -p "$run/scratch" "$repo/bin"
-  (cd "$repo" && go build -mod=readonly -o bin/pulsewise .) || { echo "launch: build failed" >&2; exit 1; }
+  (cd "$repo" && cargo build --locked --release && cp target/release/pulsewise bin/pulsewise) || { echo "launch: build failed" >&2; exit 1; }
   git -C "$repo" rev-parse HEAD > "$run/commit"
   # Keep the browser host away from the user's real config directory.
   HOME="$run/scratch/home" XDG_CONFIG_HOME="$run/scratch/home/.config" \

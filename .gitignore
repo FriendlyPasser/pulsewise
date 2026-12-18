@@ -5,3 +5,4 @@ Pulsewise.html
 dist/
 scripts/
 .audit/
+/target/
