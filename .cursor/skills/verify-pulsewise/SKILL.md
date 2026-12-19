@@ -1,18 +1,18 @@
 ---
 name: verify-pulsewise
-description: Drive Pulsewise (macOS menu bar monitor for CPU, GPU, memory, disk and network; Go + Wails v3) and capture proof that a change works. Use when verifying a pulsewise change end to end, before opening or approving a PR, or when asked whether a panel, memory, disk activity or large-file feature still behaves.
+description: Drive Pulsewise (macOS menu bar monitor for CPU, GPU, memory, disk and network; Rust, AppKit and WKWebView) and capture proof that a change works. Use when verifying a pulsewise change end to end, before opening or approving a PR, or when asked whether a panel, memory, disk activity or large-file feature still behaves.
 ---
 
 # Verify Pulsewise
 
 Pulsewise is a macOS-only menu bar app. Users touch two surfaces:
 
-1. **Native menu bar (primary).** The tray icon with live bars, its tooltip, the right-click menu (Menu Bar Display, Open at Login, Check for Updates, Quit Pulsewise), the dropdown panel, and one detail window with Memory and Disk pages. Built by `gui.Run()` with Wails.
-2. **Browser host (same pages, no native shell).** `./bin/pulsewise -web 127.0.0.1:8765` serves the same panel (`/`), memory (`/memory`) and disk (`/disk`) pages and the same JSON API from `internal/web`. This is the surface an agent can drive with a browser.
+1. **Native menu bar (primary).** The tray icon with live bars, its tooltip, the right-click menu (Menu Bar Display, Open at Login, Check for Updates, Quit Pulsewise), the dropdown panel, and one detail window with Memory and Disk pages. Built by `gui::run()` on AppKit (`src/gui/native`).
+2. **Browser host (same pages, no native shell).** `./bin/pulsewise -web 127.0.0.1:8765` serves the same panel (`/`), memory (`/memory`) and disk (`/disk`) pages and the same JSON API from `src/web`. This is the surface an agent can drive with a browser.
 
 This skill drives surface 2 in headless Chrome and checks surface 2's API. Surface 1 has no automation harness in this repo; its checks are listed as manual Mac steps.
 
-**Platform:** the binary builds and runs only on macOS (samplers and updater are Darwin-only; `go build` on Linux fails with `undefined: readTicks`). On Linux, only `node tools/check_panel.js` (simulated DOM) and `node --check` on the page scripts run. Say so in any report; do not present those as an app run.
+**Platform:** the binary builds and runs only on macOS (samplers and updater are Darwin-only; a Linux build compiles but reads zeros and has no menu bar). On Linux, only `node tools/check_panel.js` (simulated DOM) and `node --check` on the page scripts run. Say so in any report; do not present those as an app run.
 
 Paths below are relative to the repo root. `SK=.cursor/skills/verify-pulsewise`.
 
@@ -28,8 +28,8 @@ echo "$RUN" > "$EV/run-dir.txt"
 URL=$("$SK/helpers/web.sh" url "$RUN")
 ```
 
-- `launch` refuses non-macOS (exit 3), builds `bin/pulsewise` with `go build -mod=readonly -o bin/pulsewise .`, starts `bin/pulsewise -web 127.0.0.1:0` with `HOME` pointed at the run's scratch dir, and records the pid, URL and commit in `$RUN`.
-- Ready signal: the log line `pulsewise: serving the panel at http://127.0.0.1:<port>` (from `internal/web/server.go`), then `GET /api/state` returning `at > 0` and `memory.total > 0`. Port `0` gives each run its own port, so runs can go side by side.
+- `launch` refuses non-macOS (exit 3), builds `bin/pulsewise` with `cargo build --locked --release` and copies it there, starts `bin/pulsewise -web 127.0.0.1:0` with `HOME` pointed at the run's scratch dir, and records the pid, URL and commit in `$RUN`.
+- Ready signal: the log line `pulsewise: serving the panel at http://127.0.0.1:<port>` (from `src/web/mod.rs`), then `GET /api/state` returning `at > 0` and `memory.total > 0`. Port `0` gives each run its own port, so runs can go side by side.
 - No seed data or migration: the sampler starts with the process and history lives in memory only.
 - The browser host needs no GUI session for the HTTP API. Headless Chrome needs no display either.
 - Native app launch, only for manual checks: `./bin/pulsewise` (no flag). It adds a menu bar icon and reads `~/Library/Application Support/Pulsewise/tray.json`. Do not start it while the user's own Pulsewise is running; two tray icons and shared preferences make the result ambiguous. Stop it with the panel's Quit button or `kill <pid>` of the pid you started.
@@ -52,9 +52,9 @@ Browser driver (headless Chrome over DevTools; needs Node 22+ and Chrome/Chromiu
 node "$SK/helpers/drive.mjs" "$URL" /disk "$EV" disk-activity 'click=#sortRead' 'text=#ioList'
 ```
 
-Arguments: base URL, page path (`/`, `/memory`, `/disk`), evidence dir, artifact name, then steps: `wait=<css>`, `click=<css>`, `fill=<css>=<value>`, `press=<css>=<key>`, `text=<css>`, `sleep=<ms>`, `shot=<label>`. It writes `<name>.png`, `<name>.txt` (visible text) and `<name>.json` (steps, console errors, failed HTTP responses). It exits 1 if the page did not load or a step failed. The viewport is 340x760 for `/` (the panel width in `internal/gui/app.go`) and 760x700 for detail pages.
+Arguments: base URL, page path (`/`, `/memory`, `/disk`), evidence dir, artifact name, then steps: `wait=<css>`, `click=<css>`, `fill=<css>=<value>`, `press=<css>=<key>`, `text=<css>`, `sleep=<ms>`, `shot=<label>`. It writes `<name>.png`, `<name>.txt` (visible text) and `<name>.json` (steps, console errors, failed HTTP responses). It exits 1 if the page did not load or a step failed. The viewport is 340x760 for `/` (the panel width in `src/gui/mod.rs`) and 760x700 for detail pages.
 
-Stable handles (ids from `internal/panel/assets/*.html`):
+Stable handles (ids from `src/panel/assets/*.html`):
 
 | Page | Handle | What it is |
 | --- | --- | --- |

@@ -1,0 +1,42 @@
+[package]
+name = "pulsewise"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "CPU, GPU, memory, disk and network in the macOS menu bar"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "pulsewise"
+path = "src/main.rs"
+
+[dependencies]
+hex = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+core-foundation-sys = "0.8"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-web-kit = "0.3"
+
+[dev-dependencies]
+tiny_http = "0.12"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

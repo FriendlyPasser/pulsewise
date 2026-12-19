@@ -31,7 +31,7 @@ Preconditions:
 
 ## Gotchas
 
-- In the browser host, clicking `#memMetric`, `#diskMetric` or `#openDetails` sends `POST /api/memory/open` or `POST /api/disk/open`, which return 204 and do nothing (`internal/web/server.go`). Open `/memory` or `/disk` directly instead, and do not count the click as proof that the detail window opens.
+- In the browser host, clicking `#memMetric`, `#diskMetric` or `#openDetails` sends `POST /api/memory/open` or `POST /api/disk/open`, which return 204 and do nothing (`src/web/mod.rs`). Open `/memory` or `/disk` directly instead, and do not count the click as proof that the detail window opens.
 - The panel stops polling while hidden. A headless tab is visible, but a backgrounded real tab is not.
 - `#quit` stops the server for every page of this run.
 - `/api/update` is `{"state":"off"}` in the browser host, so the update pill and check button stay hidden. Update UI needs a release build of the native app.

@@ -34,5 +34,5 @@ Preconditions:
 ## Gotchas
 
 - There is no automation harness for the menu bar, Spaces or full-screen behavior; `docs/architecture.md` lists these as manual checks. Do not claim them from browser-host or test results.
-- Open at Login and Check for Updates appear only in packaged release builds, not in `go build` output.
+- Open at Login and Check for Updates appear only in packaged release builds, not in `cargo build` output.
 - Changing Menu Bar Display writes the user's real preferences file.

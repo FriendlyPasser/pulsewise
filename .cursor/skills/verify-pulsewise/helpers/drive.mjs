@@ -8,7 +8,7 @@
 // <evidence-dir>/<name>.png, <name>.txt (visible text) and <name>.json
 // (console errors, failed requests, step log).
 //
-// Steps (selectors are CSS, ids come from internal/panel/assets/*.html):
+// Steps (selectors are CSS, ids come from src/panel/assets/*.html):
 //   wait=<css>            wait until the element exists and is visible (10 s)
 //   click=<css>           click the element
 //   fill=<css>=<value>    set an input's value and fire an input event

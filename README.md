@@ -61,19 +61,19 @@ Right-click the menu bar icon and select **Open at Login** to start Pulsewise wh
 
 ## Build from source
 
-Requires macOS, Go 1.27.3+ and the Xcode command line tools (the sampler uses cgo).
+Requires macOS, Rust 1.85+ and the Xcode command line tools.
 
 ```sh
 git clone https://github.com/FriendlyPasser/pulsewise.git
 cd pulsewise
-go build -o bin/pulsewise .
-./bin/pulsewise
+cargo build --release
+./target/release/pulsewise
 ```
 
 To work on the panel page, serve it to a browser instead of the menu bar:
 
 ```sh
-./bin/pulsewise -web 127.0.0.1:8765
+./target/release/pulsewise -web 127.0.0.1:8765
 ```
 
 Open `http://127.0.0.1:8765/` to view the panel.

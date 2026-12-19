@@ -61,19 +61,19 @@ Pulsewise 启动后每 5 秒采样一次，总览面板或读写活动页可见�
 
 ## 从源码构建
 
-需要 macOS、Go 1.27.3+ 以及 Xcode 命令行工具（采样代码使用 cgo）。
+需要 macOS、Rust 1.85+ 以及 Xcode 命令行工具。
 
 ```sh
 git clone https://github.com/FriendlyPasser/pulsewise.git
 cd pulsewise
-go build -o bin/pulsewise .
-./bin/pulsewise
+cargo build --release
+./target/release/pulsewise
 ```
 
 调试面板页面时，可以让它在浏览器里运行，不启动菜单栏：
 
 ```sh
-./bin/pulsewise -web 127.0.0.1:8765
+./target/release/pulsewise -web 127.0.0.1:8765
 ```
 
 在浏览器中打开 `http://127.0.0.1:8765/` 即可查看面板。

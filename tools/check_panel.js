@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const assets = path.join(__dirname, "../internal/panel/assets");
+const assets = path.join(__dirname, "../src/panel/assets");
 
 function runPageScripts(page, context) {
   const html = fs.readFileSync(path.join(assets, page), "utf8");

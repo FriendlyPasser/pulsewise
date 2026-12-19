@@ -13,7 +13,7 @@ This directory is the maintained source for verifying Pulsewise's user-facing be
 ## Driving conventions
 
 - Drive pages with `node "$SK/helpers/drive.mjs" "$URL" <path> "$EV" <name> [steps...]`.
-- Use the element ids listed in each recipe; they come from `internal/panel/assets/*.html`.
+- Use the element ids listed in each recipe; they come from `src/panel/assets/*.html`.
 - Labels differ by language: the browser host picks zh-CN or English from macOS preferred languages. Assert ids and numbers, or accept both labels (each recipe lists them).
 - Pages poll once a second while visible. Use `wait=` on the element that changes, not a fixed sleep, except where a recipe says otherwise.
 - The browser host keeps state in memory only; a new launch starts clean.
