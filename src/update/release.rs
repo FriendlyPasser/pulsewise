@@ -2,6 +2,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use serde::Deserialize;
+use ureq::tls::{TlsConfig, TlsProvider};
 
 use crate::ctx::Context;
 
@@ -44,6 +45,8 @@ pub struct Asset {
 
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        // ureq defaults to Rustls even when only native-tls is compiled in.
+        .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
         .timeout_global(Some(Duration::from_secs(600)))
         .http_status_as_error(false)
         .user_agent("pulsewise")
@@ -132,6 +135,11 @@ pub(crate) fn parse(v: &str) -> Option<[u64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn https_updates_use_the_compiled_tls_provider() {
+        assert_eq!(agent().config().tls_config().provider(), TlsProvider::NativeTls);
+    }
 
     #[test]
     fn newer_versions() {

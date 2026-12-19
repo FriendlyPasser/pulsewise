@@ -27,8 +27,43 @@ pub fn set_handler(handler: Arc<Handler>) {
 
 type Task = Retained<ProtocolObject<dyn WKURLSchemeTask>>;
 
+// WebKit may reuse a stopped task's address while its worker is still running.
+// Only the matching generation can take a task out of the main-thread map.
+struct TaskId {
+    address: usize,
+    generation: u64,
+}
+
+struct PendingTasks<T> {
+    generation: u64,
+    active: HashMap<usize, (u64, T)>,
+}
+
+impl<T> PendingTasks<T> {
+    fn new() -> Self {
+        Self { generation: 0, active: HashMap::new() }
+    }
+
+    fn start(&mut self, address: usize, task: T) -> TaskId {
+        self.generation = self.generation.wrapping_add(1);
+        self.active.insert(address, (self.generation, task));
+        TaskId { address, generation: self.generation }
+    }
+
+    fn stop(&mut self, address: usize) {
+        self.active.remove(&address);
+    }
+
+    fn finish(&mut self, id: TaskId) -> Option<T> {
+        if self.active.get(&id.address)?.0 != id.generation {
+            return None;
+        }
+        self.active.remove(&id.address).map(|(_, task)| task)
+    }
+}
+
 thread_local! {
-    static TASKS: RefCell<HashMap<usize, Task>> = RefCell::new(HashMap::new());
+    static TASKS: RefCell<PendingTasks<Task>> = RefCell::new(PendingTasks::new());
 }
 
 fn key(task: &ProtocolObject<dyn WKURLSchemeTask>) -> usize {
@@ -45,8 +80,7 @@ pub fn start(task: &ProtocolObject<dyn WKURLSchemeTask>) {
         Some(data) => data.to_vec(),
         None => request.HTTPBodyStream().map(|s| read_stream(&s)).unwrap_or_default(),
     };
-    let id = key(task);
-    TASKS.with(|t| t.borrow_mut().insert(id, task.retain()));
+    let id = TASKS.with(|t| t.borrow_mut().start(key(task), task.retain()));
     std::thread::spawn(move || {
         let response = handler.serve(&Request::new(&method, &target, body));
         dispatch2::DispatchQueue::main().exec_async(move || respond(id, &target, response));
@@ -54,7 +88,7 @@ pub fn start(task: &ProtocolObject<dyn WKURLSchemeTask>) {
 }
 
 pub fn stop(task: &ProtocolObject<dyn WKURLSchemeTask>) {
-    TASKS.with(|t| t.borrow_mut().remove(&key(task)));
+    TASKS.with(|t| t.borrow_mut().stop(key(task)));
 }
 
 /// The path and query of a pulsewise:// URL, as an HTTP request target.
@@ -87,9 +121,9 @@ fn read_stream(stream: &NSInputStream) -> Vec<u8> {
     out
 }
 
-fn respond(id: usize, target: &str, mut response: Response) {
+fn respond(id: TaskId, target: &str, mut response: Response) {
     let _mtm = MainThreadMarker::new().expect("main thread");
-    let task = TASKS.with(|t| t.borrow_mut().remove(&id));
+    let task = TASKS.with(|t| t.borrow_mut().finish(id));
     if let Some(task) = task {
         let url = objc2_foundation::NSURL::URLWithString(&NSString::from_str(&format!("{ORIGIN}{target}")));
         let mut names = Vec::new();
@@ -126,6 +160,18 @@ fn respond(id: usize, target: &str, mut response: Response) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn late_response_cannot_take_a_reused_task_address() {
+        let mut tasks = super::PendingTasks::new();
+        let old = tasks.start(1, "/api/memory");
+        tasks.stop(1);
+        let new = tasks.start(1, "/api/state");
+        let other = tasks.start(2, "/api/update");
+        assert_eq!(tasks.finish(old), None);
+        assert_eq!(tasks.finish(new), Some("/api/state"));
+        assert_eq!(tasks.finish(other), Some("/api/update"));
+    }
+
     #[test]
     fn targets() {
         use super::target_of;

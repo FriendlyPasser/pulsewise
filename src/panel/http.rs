@@ -4,6 +4,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+pub const MAX_BODY_BYTES: usize = 1 << 20;
+
 pub struct Request {
     pub method: String,
     /// The path without its query, percent-decoded.
@@ -16,6 +18,14 @@ impl Request {
     pub fn new(method: &str, target: &str, body: Vec<u8>) -> Request {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         Request { method: method.to_string(), path: percent_decode(path, false), query: query.to_string(), body }
+    }
+
+    pub fn reads_json(&self) -> bool {
+        self.method == "POST"
+            && matches!(
+                self.path.as_str(),
+                "/api/fit" | "/api/disk/scan" | "/api/disk/choose" | "/api/disk/reveal" | "/api/disk/trash"
+            )
     }
 
     /// The first value of a query parameter, like Go's URL.Query().Get.
@@ -178,7 +188,7 @@ pub enum Body {
 }
 
 pub fn decode_object(body: &[u8]) -> Result<Body, ()> {
-    let body = &body[..body.len().min(1 << 20)];
+    let body = &body[..body.len().min(MAX_BODY_BYTES)];
     let mut values = serde_json::Deserializer::from_slice(body).into_iter::<Value>();
     match values.next() {
         None => Ok(Body::Empty),

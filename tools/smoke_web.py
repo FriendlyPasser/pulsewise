@@ -1,6 +1,8 @@
 """Exercise the real browser host, API, embedded assets, sampling, and shutdown."""
 
+from contextlib import closing
 from html.parser import HTMLParser
+from http.client import HTTPConnection
 
 import json
 import math
@@ -12,6 +14,26 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+
+
+def check_body_limit(base):
+    # A valid JSON prefix must not cause the handler to accept an oversized body.
+    limit = 1 << 20
+    payload = b'{"height":440}'.ljust(limit)
+    for chunked in (False, True):
+        with closing(HTTPConnection(urlsplit(base).netloc, timeout=3)) as conn:
+            if chunked:
+                conn.request("POST", "/api/fit", [payload, b" "], encode_chunked=True)
+            else:
+                # The server should reject the declared length before any upload.
+                conn.putrequest("POST", "/api/fit")
+                conn.putheader("Content-Length", str(limit + 1))
+                conn.endheaders()
+            with conn.getresponse() as response:
+                assert response.status == 413, response.status
+    with urllib.request.urlopen(base + "/api/fit", data=payload, timeout=3) as response:
+        assert response.status == 204
 
 
 class DetailNavigation(HTMLParser):
@@ -282,6 +304,7 @@ def check(binary):
 
             with request("/api/fit", {"height": 440}) as response:
                 assert response.status == 204
+            check_body_limit(base)
             try:
                 request("/api/fit", {"height": 0})
                 raise AssertionError("invalid panel height was accepted")
